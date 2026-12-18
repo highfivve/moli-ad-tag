@@ -123,6 +123,63 @@ const slotsInBucket = (
 };
 
 /**
+ * The loading behaviours a refresh call with the given options may load. Infinite slots are always
+ * allowed.
+ */
+const allowedLoadingBehaviours = (
+  options: MoliRuntime.RefreshAdSlotsOptions | undefined
+): Set<behaviour.ISlotLoading['loaded']> => {
+  const loaded = options?.loaded ?? 'manual';
+  const allowed = new Set<behaviour.ISlotLoading['loaded']>(['infinite']);
+  if (loaded === 'eager') {
+    allowed.add('manual');
+    allowed.add('eager');
+  } else {
+    allowed.add(loaded);
+  }
+  return allowed;
+};
+
+/**
+ * An ad slot loaded through a queued refresh call, derived from the config slot with the call's
+ * per-slot options applied.
+ */
+type QueuedSlotLoad = {
+  readonly slot: AdSlot;
+  /** the pipeline-level `delay` option of the call that queued the slot */
+  readonly delay?: MoliRuntime.RefreshAdSlotsOptions['delay'];
+};
+
+type DelayedSlots = {
+  readonly delay: NonNullable<MoliRuntime.RefreshAdSlotsOptions['delay']>;
+  readonly slots: AdSlot[];
+};
+
+/**
+ * `delay` is a pipeline-level option, so queued slots with a `delay` can't share a pipeline run
+ * with the other slots. They are grouped by `timeoutMs` and each group runs on its own.
+ */
+const splitByDelay = (
+  loads: ReadonlyArray<QueuedSlotLoad>
+): { undelayed: AdSlot[]; delayed: DelayedSlots[] } => {
+  const undelayed: AdSlot[] = [];
+  const delayed = new Map<number | undefined, DelayedSlots>();
+  loads.forEach(({ slot, delay }) => {
+    if (!delay) {
+      undelayed.push(slot);
+      return;
+    }
+    const group = delayed.get(delay.timeoutMs);
+    if (group) {
+      group.slots.push(slot);
+    } else {
+      delayed.set(delay.timeoutMs, { delay, slots: [slot] });
+    }
+  });
+  return { undelayed, delayed: Array.from(delayed.values()) };
+};
+
+/**
  * @internal
  */
 export class AdService {
@@ -338,10 +395,11 @@ export class AdService {
       config.targeting
     );
 
-    const refreshSlotsFromBuckets = refreshBuckets.flatMap(bucket =>
-      slotsInBucket(this.window, config, device, bucket.bucket, bucket.options).map(
-        slot => slot.domId
-      )
+    const queuedLoads = this.resolveQueuedLoadsOfFirstAdRequest(
+      refreshSlots,
+      refreshBuckets,
+      config,
+      device
     );
     this.logger.info(
       'AdService',
@@ -356,13 +414,21 @@ export class AdService {
       // calls, so this has to be driven by refreshInfiniteSlots to not lose slots.
       const queuedInfiniteSlots = this.resolveInfiniteSlots(refreshInfiniteSlots, config);
 
+      const { undelayed: queuedSlots, delayed } = splitByDelay(
+        Array.from(queuedLoads.values()).filter(({ slot }) => isSlotAvailable(this.window)(slot))
+      );
+
+      // queued slots with a delay run as their own refresh. They are not awaited, as they wait for
+      // `moli.triggerDelay()`. A failing run is already logged by the ad pipeline.
+      this.runDelayedSlots(delayed, config, runtimeConfig).forEach(run =>
+        run.catch(() => undefined)
+      );
+
       const immediatelyLoadedSlots: AdSlot[] = config.slots
         .map(slot => {
           if (isManualSlot(slot)) {
-            // only load the slot immediately if it's available in the refreshSlots array
-            return refreshSlots.includes(slot.domId) || refreshSlotsFromBuckets.includes(slot.domId)
-              ? slot
-              : null;
+            // only load the slot immediately if a queued refresh call without delay loads it
+            return queuedSlots.find(queuedSlot => queuedSlot.domId === slot.domId) ?? null;
           } else if (isInfiniteSlot(slot)) {
             // a configured infinite slot is only a template and is never requested under its own
             // domId - the slots to load were derived from the queue above
@@ -424,6 +490,77 @@ export class AdService {
       return Promise.reject(e);
     }
   };
+
+  /**
+   * Resolve the queued `refreshAdSlot` and `refreshBucket` calls that the first ad request of a page
+   * loads.
+   *
+   * The first ad request only loads manual slots. Queued calls for other slots are dropped, and the
+   * options of a queued call for an eager slot are ignored, both with a warning. A `refreshAdSlot`
+   * call wins over a `refreshBucket` call for the same slot.
+   *
+   * @returns the queued slot loads by domId, with the per-slot options applied
+   */
+  private resolveQueuedLoadsOfFirstAdRequest = (
+    refreshSlots: ReadonlyArray<MoliRuntime.IRefreshSlot>,
+    refreshBuckets: ReadonlyArray<MoliRuntime.IRefreshBucket>,
+    config: MoliConfig,
+    device: Device
+  ): Map<string, QueuedSlotLoad> => {
+    const loads = new Map<string, QueuedSlotLoad>();
+    refreshBuckets.forEach(({ bucket, options }) =>
+      slotsInBucket(this.window, config, device, bucket, options)
+        .filter(isManualSlot)
+        .forEach(slot => loads.set(slot.domId, { slot, delay: options?.delay }))
+    );
+    refreshSlots.forEach(({ domId, options }) => {
+      const configSlot = config.slots.find(slot => slot.domId === domId);
+      if (!configSlot) {
+        this.logger.warn(
+          'AdService',
+          `queued refreshAdSlot call for ${domId} dropped: no ad slot configured with this domId`
+        );
+      } else if (configSlot.behaviour.loaded === 'eager') {
+        if (options) {
+          this.logger.warn(
+            'AdService',
+            `options of the queued refreshAdSlot call for ${domId} ignored: eager slots are loaded by the first ad request anyway`,
+            options
+          );
+        }
+      } else if (!isManualSlot(configSlot)) {
+        this.logger.warn(
+          'AdService',
+          `queued refreshAdSlot call for ${domId} dropped: the first ad request only loads manual slots, but the slot is ${configSlot.behaviour.loaded}`
+        );
+      } else if (!allowedLoadingBehaviours(options).has(configSlot.behaviour.loaded)) {
+        this.logger.warn(
+          'AdService',
+          `queued refreshAdSlot call for ${domId} dropped: option loaded: '${options?.loaded}' excludes manual slots`
+        );
+      } else {
+        const slot = options?.sizesOverride
+          ? { ...configSlot, sizes: options.sizesOverride }
+          : configSlot;
+        loads.set(domId, { slot, delay: options?.delay });
+      }
+    });
+    return loads;
+  };
+
+  /**
+   * Start one ad pipeline run per group of delayed slots, with the group's `delay` option.
+   */
+  private runDelayedSlots = (
+    delayed: ReadonlyArray<DelayedSlots>,
+    config: MoliConfig,
+    runtimeConfig: MoliRuntime.MoliRuntimeConfig
+  ): Promise<void>[] =>
+    delayed.map(({ delay, slots }) =>
+      this.adPipeline.run(slots, config, runtimeConfig, this.requestAdsCalls, {
+        options: { delay }
+      })
+    );
 
   /**
    * Create the ad slots for the given `refreshInfiniteAdSlot` calls.
@@ -494,21 +631,63 @@ export class AdService {
       return Promise.resolve();
     }
 
-    const { loaded } = { ...{ loaded: 'manual' }, ...options };
+    const availableSlots = this.resolveRefreshSlots(domIds, config, options);
 
-    const allowedLoadingBehaviours = new Set<behaviour.ISlotLoading['loaded']>(['infinite']);
-    if (loaded === 'eager') {
-      allowedLoadingBehaviours.add('manual');
-      allowedLoadingBehaviours.add('eager');
-    } else {
-      allowedLoadingBehaviours.add(loaded as behaviour.ISlotLoading['loaded']);
+    this.logger.debug('AdService', 'refresh ad slots', availableSlots);
+    return this.adPipeline.run(availableSlots, config, runtimeConfig, this.requestAdsCalls, {
+      options
+    });
+  }
+
+  /**
+   * Refresh the `refreshAdSlot` calls that were queued while ads were requested.
+   *
+   * Each call keeps its own options. Calls with a `delay` run as their own refresh, grouped by
+   * `timeoutMs`; all other calls share one ad pipeline run.
+   *
+   * @param refreshSlots the queued refreshAdSlot calls
+   * @param config
+   * @param runtimeConfig
+   */
+  public refreshQueuedAdSlots(
+    refreshSlots: ReadonlyArray<MoliRuntime.IRefreshSlot>,
+    config: MoliConfig,
+    runtimeConfig: MoliRuntime.MoliRuntimeConfig
+  ): Promise<void> {
+    if (refreshSlots.length === 0) {
+      return Promise.resolve();
     }
+
+    const loads = refreshSlots.flatMap(({ domId, options }) =>
+      this.resolveRefreshSlots([domId], config, options).map(slot => ({
+        slot,
+        delay: options?.delay
+      }))
+    );
+    const { undelayed, delayed } = splitByDelay(loads);
+
+    this.logger.debug('AdService', 'refresh queued ad slots', loads);
+    const runs = this.runDelayedSlots(delayed, config, runtimeConfig);
+    if (undelayed.length > 0 || delayed.length === 0) {
+      runs.push(this.adPipeline.run(undelayed, config, runtimeConfig, this.requestAdsCalls));
+    }
+    return Promise.all(runs).then(() => undefined);
+  }
+
+  /**
+   * Resolve the configured ad slots a refresh call for the given domIds loads. `sizesOverride` is
+   * applied to a copy of the config slot.
+   */
+  private resolveRefreshSlots = (
+    domIds: ReadonlyArray<string>,
+    config: MoliConfig,
+    options?: MoliRuntime.RefreshAdSlotsOptions
+  ): AdSlot[] => {
+    const allowed = allowedLoadingBehaviours(options);
 
     const availableSlots = config.slots
       .filter(
-        slot =>
-          domIds.some(domId => domId === slot.domId) &&
-          allowedLoadingBehaviours.has(slot.behaviour.loaded)
+        slot => domIds.some(domId => domId === slot.domId) && allowed.has(slot.behaviour.loaded)
       )
       .filter(isSlotAvailable(this.window))
       // if sizesOverride is provided, override the sizes of the slots
@@ -537,12 +716,8 @@ export class AdService {
         );
       }
     }
-
-    this.logger.debug('AdService', 'refresh ad slots', availableSlots);
-    return this.adPipeline.run(availableSlots, config, runtimeConfig, this.requestAdsCalls, {
-      options
-    });
-  }
+    return availableSlots;
+  };
 
   public refreshBucket(
     bucket: string,

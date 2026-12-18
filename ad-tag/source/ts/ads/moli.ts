@@ -459,7 +459,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
                   runtimeConfig
                 );
                 if (state.runtimeConfig.refreshSlots.length > 0) {
-                  adService.refreshAdSlots(runtimeConfig.refreshSlots, config, runtimeConfig);
+                  adService.refreshQueuedAdSlots(runtimeConfig.refreshSlots, config, runtimeConfig);
                 }
 
                 if (state.runtimeConfig.refreshBuckets.length > 0) {
@@ -614,7 +614,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
               runtimeConfig
             );
             if (state.runtimeConfig.refreshSlots.length > 0) {
-              adService.refreshAdSlots(
+              adService.refreshQueuedAdSlots(
                 state.runtimeConfig.refreshSlots,
                 config,
                 state.runtimeConfig
@@ -665,6 +665,24 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
     }
   }
 
+  /**
+   * Queue a refreshAdSlot call with its options, one entry per domId. If a domId is already queued,
+   * the last call wins entirely.
+   */
+  function queueRefreshSlots(
+    queue: MoliRuntime.IRefreshSlot[],
+    domIds: ReadonlyArray<string>,
+    options: MoliRuntime.RefreshAdSlotsOptions | undefined
+  ): void {
+    domIds.forEach(domId => {
+      const index = queue.findIndex(entry => entry.domId === domId);
+      if (index !== -1) {
+        queue.splice(index, 1);
+      }
+      queue.push(options ? { domId, options } : { domId });
+    });
+  }
+
   function refreshAdSlot(
     domId: string | string[],
     options?: MoliRuntime.RefreshAdSlotsOptions
@@ -673,13 +691,13 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
     switch (state.state) {
       case 'configurable':
       case 'configured': {
-        state.runtimeConfig.refreshSlots.push(...domIds);
+        queueRefreshSlots(state.runtimeConfig.refreshSlots, domIds, options);
         return Promise.resolve('queued');
       }
       // if requestAds is currently called we batch the refreshAdSlot calls until
       // we hit the 'spa-finished' state
       case 'spa-requestAds':
-        state.runtimeConfig.refreshSlots.push(...domIds);
+        queueRefreshSlots(state.runtimeConfig.refreshSlots, domIds, options);
         return Promise.resolve('queued');
       // If we arrive in the spa-finished state we refresh slots immediately and don't batch them
       // until the next requestAds() call arrives
@@ -692,7 +710,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
             .then(() => 'refreshed');
         } else {
           // requestAds() hasn't been called yet, but some ad slot is already ready to be requested
-          state.nextRuntimeConfig.refreshSlots.push(...domIds);
+          queueRefreshSlots(state.nextRuntimeConfig.refreshSlots, domIds, options);
           return Promise.resolve('queued');
         }
       // if the ad tag is currently requesting ads or already finished doesn't matter

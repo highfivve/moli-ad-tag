@@ -232,6 +232,19 @@ export namespace MoliRuntime {
      * Ad slots are batched until requestAds() is being called. This reduces the amount of requests made to the
      * ad server if the `refreshAdSlot` calls are before the ad tag is loaded.
      *
+     * ## Queued calls
+     *
+     * A call is queued (resolves with `'queued'`) before `requestAds()`, while a single page application is
+     * requesting ads, or after a single page application navigated and before the next `requestAds()`.
+     * Queued calls keep their options:
+     *
+     * - If the same domId is queued twice, the last call wins entirely.
+     * - Calls queued before `requestAds()` (or after a navigation) are loaded by the first ad request of the page,
+     *   which only loads `manual` slots. A queued call for any other slot is dropped, and the options of a
+     *   queued call for an `eager` slot are ignored, both with a warning. Calls queued while a single page
+     *   application is requesting ads are refreshed afterwards like an immediate call.
+     * - A queued call with a `delay` runs as its own refresh, grouped with other calls of the same `timeoutMs`.
+     *
      * **Usage**
      *
      * Refreshing a single ad slot that has loading behaviour `manual`.
@@ -557,9 +570,10 @@ export namespace MoliRuntime {
     adVolume?: number;
 
     /**
-     * A list of ad slots that should be refreshed
+     * The queued `refreshAdSlot` calls, one entry per domId. If the same domId is queued twice,
+     * the last call wins entirely.
      */
-    readonly refreshSlots: string[];
+    readonly refreshSlots: IRefreshSlot[];
 
     /**
      * A list of infinite ad slots that should be refreshed
@@ -688,6 +702,21 @@ export namespace MoliRuntime {
       readonly timeoutMs?: number;
     };
   }
+
+  /**
+   * Models a queued `refreshAdSlot` call for a single domId
+   */
+  export type IRefreshSlot = {
+    /**
+     * the domId of the configured ad slot that should be refreshed
+     */
+    readonly domId: string;
+
+    /**
+     * optional refresh options of the call
+     */
+    readonly options?: MoliRuntime.RefreshAdSlotsOptions;
+  };
 
   export type IRefreshBucket = {
     /**
