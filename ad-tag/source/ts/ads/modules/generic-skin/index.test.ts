@@ -340,6 +340,7 @@ describe('Skin Module', () => {
       'yieldlab',
       'visx',
       'dspx',
+      'msft',
       'appnexus',
       'appnexusAst',
       'improvedigital'

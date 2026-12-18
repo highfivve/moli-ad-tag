@@ -302,3 +302,23 @@ Reporting a won prebid bid to IntentIQ explicitly from moli
 adapter report every win itself. On exactly when [IntentIQ Bidders] are configured, and then only
 wins of those bidders are reported.
 _Avoid_: external win report (IntentIQ's API name), impression report.
+
+### Microsoft Ads
+The SSP partner formerly known as Xandr (and before that AppNexus), selling demand through
+Microsoft's Microsoft Monetize platform (IAB GVL id 32). In a moli config it bids under the
+bidder code [msft].
+_Avoid_: Xandr, AppNexus — both are former names of the partner.
+
+### msft
+The Prebid bidder code of [Microsoft Ads], and with it the bidder code of its bids and bid
+responses and of its skin format filter. Its bid params are snake_case: a placement is
+identified by an integer `placement_id`, or by `member` together with `inv_code`, never all
+three; `keywords` is a comma-delimited `key=value` string with one key per value.
+_Avoid_: msftstaila — Staila Media's alias of the same adapter, a separate partner.
+
+### appnexus (legacy)
+The bidder codes `appnexus` and `appnexusAst` of Prebid's deprecated AppNexus adapter, which
+bid for [Microsoft Ads] before [msft] replaced it. Still accepted in a moli config, but
+deprecated, as are its bid types and the Xandr skin format filter. Placement ids carry over
+to `msft` unchanged.
+_Avoid_: using `appnexus` for new configs; reading it as a partner other than Microsoft Ads.

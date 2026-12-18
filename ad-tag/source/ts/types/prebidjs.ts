@@ -4434,8 +4434,20 @@ export namespace prebidjs {
   export const Criteo = 'criteo';
   export const CWire = 'cwire';
   export const ConnectAd = 'connectad';
+  /**
+   * @deprecated Prebid deprecates the AppNexus adapter. Use {@link MicrosoftAds} (`msft`) instead.
+   */
   export const AppNexusAst = 'appnexusAst';
+  /**
+   * @deprecated Prebid deprecates the AppNexus adapter. Use {@link MicrosoftAds} (`msft`) instead.
+   */
   export const AppNexus = 'appnexus';
+  /**
+   * Microsoft Ads (fka Xandr / AppNexus) on the Microsoft Monetize platform.
+   *
+   * @see https://docs.prebid.org/dev-docs/bidders/msft.html
+   */
+  export const MicrosoftAds = 'msft';
   export const GumGum = 'gumgum';
   export const Equativ = 'equativ';
   export const ImproveDigital = 'improvedigital';
@@ -4489,6 +4501,7 @@ export namespace prebidjs {
     | typeof CWire
     | typeof AppNexusAst
     | typeof AppNexus
+    | typeof MicrosoftAds
     | typeof GumGum
     | typeof Missena
     | typeof Equativ
@@ -4887,6 +4900,7 @@ export namespace prebidjs {
    * fields are being modelled in this definition.
    *
    * @see https://prebid.org/dev-docs/bidders.html#appnexusAst
+   * @deprecated Prebid deprecates the AppNexus adapter. Use {@link IMicrosoftAdsParams} instead.
    */
   export interface IAppNexusASTParams {
     /**
@@ -5015,8 +5029,127 @@ export namespace prebidjs {
 
   /**
    * AppNexus bid object.
+   *
+   * Staila Media (`stailamedia`) still bids with this type until it moves to its own msft alias.
+   *
+   * @deprecated Prebid deprecates the AppNexus adapter. Use {@link IMicrosoftAdsBid} instead.
    */
   export interface IAppNexusASTBid extends IBidObject<AppNexusAliases, IAppNexusASTParams> {}
+
+  /**
+   * Identifies the Microsoft Monetize placement. Either the `placement_id`, or the `member`
+   * together with the `inv_code`. Don't specify all three, as it may impact delivery.
+   *
+   * @see https://docs.prebid.org/dev-docs/bidders/msft.html
+   */
+  export type MicrosoftAdsPlacement =
+    | {
+        /**
+         * The Microsoft Monetize placement id. Integer only.
+         *
+         * @example 11223344
+         */
+        readonly placement_id: number;
+        readonly member?: never;
+        readonly inv_code?: never;
+      }
+    | {
+        readonly placement_id?: never;
+        /**
+         * The Microsoft Monetize member id. Integer only.
+         *
+         * @example 1234
+         */
+        readonly member: number;
+        /**
+         * The Microsoft Monetize inventory code.
+         *
+         * @example 'abc123'
+         */
+        readonly inv_code: string;
+      };
+
+  /**
+   * Microsoft Ads bid parameters besides the {@link MicrosoftAdsPlacement}.
+   *
+   * Video and native are configured through `mediaTypes` and `ortb2`, not through bid params.
+   *
+   * @see https://docs.prebid.org/dev-docs/bidders/msft.html
+   */
+  export interface IMicrosoftAdsCommonParams {
+    /**
+     * If true, ads smaller than the values in your ad unit's sizes array will be allowed to serve.
+     * Defaults to false.
+     */
+    readonly allow_smaller_sizes?: boolean;
+
+    /**
+     * If true, Microsoft Ads will return the net price to Prebid.js after publisher payment rules
+     * have been applied.
+     */
+    readonly use_pmt_rule?: boolean;
+
+    /**
+     * Comma-delimited `key=value` pairs, mapped to segment targeting on the buy side.
+     * Unlike AppNexus, every value needs its own key: `key=value1,key=value2`.
+     * A key without a value is allowed.
+     *
+     * For keywords that apply to all ad units, use first party data (`ortb2.site.keywords`) instead.
+     *
+     * @example 'pet=dog,food,brand=oldroy'
+     */
+    readonly keywords?: string;
+
+    /**
+     * Identifies the third-party source of this impression.
+     *
+     * @example 'my_traffic_source'
+     */
+    readonly traffic_source_code?: string;
+
+    /**
+     * Publisher click-tracking URL placeholder. Must be unencoded and last in the URL. Fires only
+     * if the winning creative uses Microsoft Monetize click tracking.
+     *
+     * @example 'http://click.adserver.com/'
+     */
+    readonly pubclick?: string;
+
+    /**
+     * Value used for reporting. Must be registered with Microsoft Monetize before it is logged.
+     *
+     * @example '10039'
+     */
+    readonly ext_inv_code?: string;
+
+    /**
+     * Identifier of an externally generated auction.
+     *
+     * @example 'bacbab02626452b097f6030b3c89ac05'
+     */
+    readonly ext_imp_id?: string;
+
+    /**
+     * Banner API frameworks supported by the publisher.
+     *
+     * @example [1, 2]
+     */
+    readonly banner_frameworks?: number[];
+  }
+
+  /**
+   * Microsoft Ads bid parameters.
+   *
+   * @see https://docs.prebid.org/dev-docs/bidders/msft.html
+   */
+  export type IMicrosoftAdsParams = MicrosoftAdsPlacement & IMicrosoftAdsCommonParams;
+
+  /**
+   * Microsoft Ads bid object. Replaces the deprecated AppNexus adapter.
+   *
+   * @see https://docs.prebid.org/dev-docs/bidders/msft.html
+   */
+  export interface IMicrosoftAdsBid extends IBidObject<typeof MicrosoftAds, IMicrosoftAdsParams> {}
 
   export interface IGumGumParams {
     /**
@@ -6614,6 +6747,7 @@ export namespace prebidjs {
     | ICriteoBid
     | ICwireBid
     | IAppNexusASTBid
+    | IMicrosoftAdsBid
     | IGumGumBid
     | IImproveDigitalBid
     | IIndexExchangeBid
