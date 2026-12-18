@@ -1182,6 +1182,63 @@ describe('google ad manager', () => {
         });
       });
     });
+
+    describe('Refresh Targeting lasts one ad request', () => {
+      // the GPT slot is defined once and reused by every following ad request of the slot
+      let gptSlot: googletag.IAdSlot;
+      let step: ReturnType<typeof gptDefineSlots>;
+
+      beforeEach(() => {
+        gptSlot = googleAdSlotStub(adSlot.adUnitPath, adSlot.domId);
+        sandbox.stub(dom.window.googletag, 'defineSlot').returns(gptSlot);
+        const getSlots = sandbox.stub(dom.window.googletag.pubads(), 'getSlots').returns([]);
+        sandbox.stub(dom.window.googletag, 'display').callsFake(() => getSlots.returns([gptSlot]));
+        step = gptDefineSlots();
+      });
+
+      /** an ad request of the slot with the given slot targeting through the ad pipeline */
+      const requestAd = (targeting?: Record<string, string | string[]>) =>
+        step(adPipelineContext(), [{ ...adSlot, gpt: { ...adSlot.gpt, targeting } }]);
+
+      const slotTargeting = (): Record<string, string[]> =>
+        Object.fromEntries(gptSlot.getTargetingKeys().map(key => [key, gptSlot.getTargeting(key)]));
+
+      it('should set the slot targeting on the GPT slot', async () => {
+        await requestAd({ passback: 'true', passbackOrigin: 'inlineAI' });
+        expect(slotTargeting()).to.deep.include({
+          passback: ['true'],
+          passbackOrigin: ['inlineAI']
+        });
+      });
+
+      it('should clear keys of the previous ad request on the next ad request that does not set them', async () => {
+        await requestAd({ passback: 'true', passbackOrigin: 'inlineAI' });
+        await requestAd();
+        expect(gptSlot.getTargeting('passback')).to.be.empty;
+        expect(gptSlot.getTargeting('passbackOrigin')).to.be.empty;
+      });
+
+      it('should keep keys the next ad request sets again', async () => {
+        await requestAd({ passback: 'true', passbackOrigin: 'inlineAI' });
+        await requestAd({ passback: 'true' });
+        expect(gptSlot.getTargeting('passback')).to.be.deep.eq(['true']);
+        expect(gptSlot.getTargeting('passbackOrigin')).to.be.empty;
+      });
+
+      it('should keep the slot config targeting that every ad request sets', async () => {
+        await requestAd({ position: 'top', passback: 'true' });
+        await requestAd({ position: 'top' });
+        expect(gptSlot.getTargeting('position')).to.be.deep.eq(['top']);
+        expect(gptSlot.getTargeting('passback')).to.be.empty;
+      });
+
+      it('should not clear keys set on the GPT slot by others, e.g. a bridge passback or prebid', async () => {
+        await requestAd({ foo: 'bar' });
+        gptSlot.setTargeting('hb_pb', '1.00');
+        await requestAd();
+        expect(gptSlot.getTargeting('hb_pb')).to.be.deep.eq(['1.00']);
+      });
+    });
   });
 
   describe('gptRequestAds', () => {

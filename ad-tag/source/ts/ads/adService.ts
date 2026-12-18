@@ -47,6 +47,7 @@ import { AdSlot, behaviour, bucket, Device, Environment, MoliConfig } from '../t
 import { getDeviceLabel, LabelCondition } from 'ad-tag/ads/labelConfigService';
 import { EventService } from 'ad-tag/ads/eventService';
 import { bridgeInitStep } from 'ad-tag/ads/bridge/bridge';
+import { formatKey } from 'ad-tag/ads/keyValues';
 
 /**
  * All relevant information about the global window
@@ -99,6 +100,35 @@ const getBucketName = (bucket: bucket.AdSlotBucket | undefined, device: Device):
   return bucket[device] || 'default';
 };
 
+/**
+ * Derive the ad slot for a single refresh call from the config slot. The config slot is never
+ * changed.
+ *
+ * - `sizesOverride` replaces the sizes
+ * - the Refresh Targeting is merged into the slot targeting (`gpt.targeting`), the refresh call wins
+ *   per key. It lasts for one ad request, see `gptDefineSlots`. The format key is managed by moli
+ *   and set only once when the GPT slot is defined, so the call can't override it.
+ *
+ * @param slot the config slot (or the infinite slot copied from it)
+ * @param options the options of the refresh call
+ */
+const deriveRefreshSlot = (
+  slot: AdSlot,
+  options: Pick<MoliRuntime.RefreshAdSlotsOptions, 'sizesOverride' | 'targeting'> | undefined
+): AdSlot => {
+  const withSizes = options?.sizesOverride ? { ...slot, sizes: options.sizesOverride } : slot;
+  const targeting = Object.fromEntries(
+    Object.entries(options?.targeting ?? {}).filter(([key]) => key !== formatKey)
+  );
+  if (Object.keys(targeting).length === 0) {
+    return withSizes;
+  }
+  return {
+    ...withSizes,
+    gpt: { ...withSizes.gpt, targeting: { ...withSizes.gpt?.targeting, ...targeting } }
+  };
+};
+
 const slotsInBucket = (
   _window: Window,
   config: MoliConfig,
@@ -117,8 +147,8 @@ const slotsInBucket = (
           (slot.behaviour.loaded === loaded || slot.behaviour.loaded === 'infinite')
         );
       })
-      // if sizesOverride is provided, override the sizes of the slots
-      .map(slot => (options?.sizesOverride ? { ...slot, sizes: options.sizesOverride } : slot))
+      // apply the sizesOverride and targeting of the refresh call
+      .map(slot => deriveRefreshSlot(slot, options))
   );
 };
 
@@ -508,11 +538,20 @@ export class AdService {
     device: Device
   ): Map<string, QueuedSlotLoad> => {
     const loads = new Map<string, QueuedSlotLoad>();
-    refreshBuckets.forEach(({ bucket, options }) =>
-      slotsInBucket(this.window, config, device, bucket, options)
+    refreshBuckets.forEach(({ bucket, options }) => {
+      const slots = slotsInBucket(this.window, config, device, bucket, options);
+      const notManualDomIds = slots.filter(slot => !isManualSlot(slot)).map(slot => slot.domId);
+      if (options && notManualDomIds.length > 0) {
+        this.logger.warn(
+          'AdService',
+          `options of the queued refreshBucket call for bucket ${bucket} ignored for ${notManualDomIds.join(', ')}: the first ad request only loads manual slots with the options of a queued call`,
+          options
+        );
+      }
+      slots
         .filter(isManualSlot)
-        .forEach(slot => loads.set(slot.domId, { slot, delay: options?.delay }))
-    );
+        .forEach(slot => loads.set(slot.domId, { slot, delay: options?.delay }));
+    });
     refreshSlots.forEach(({ domId, options }) => {
       const configSlot = config.slots.find(slot => slot.domId === domId);
       if (!configSlot) {
@@ -539,10 +578,7 @@ export class AdService {
           `queued refreshAdSlot call for ${domId} dropped: option loaded: '${options?.loaded}' excludes manual slots`
         );
       } else {
-        const slot = options?.sizesOverride
-          ? { ...configSlot, sizes: options.sizesOverride }
-          : configSlot;
-        loads.set(domId, { slot, delay: options?.delay });
+        loads.set(domId, { slot: deriveRefreshSlot(configSlot, options), delay: options?.delay });
       }
     });
     return loads;
@@ -578,7 +614,7 @@ export class AdService {
     config: MoliConfig
   ): AdSlot[] =>
     infiniteSlots
-      .map(({ idOfConfiguredSlot, artificialDomId }) => {
+      .map(({ idOfConfiguredSlot, artificialDomId, options }) => {
         const configuredSlot = config.slots.find(
           slot => slot.domId === idOfConfiguredSlot && isInfiniteSlot(slot)
         );
@@ -589,7 +625,7 @@ export class AdService {
           );
           return null;
         }
-        return mkInfiniteSlot(configuredSlot, artificialDomId);
+        return deriveRefreshSlot(mkInfiniteSlot(configuredSlot, artificialDomId), options);
       })
       .filter(isNotNull);
 
@@ -675,8 +711,8 @@ export class AdService {
   }
 
   /**
-   * Resolve the configured ad slots a refresh call for the given domIds loads. `sizesOverride` is
-   * applied to a copy of the config slot.
+   * Resolve the configured ad slots a refresh call for the given domIds loads. `sizesOverride` and
+   * `targeting` are applied to a copy of the config slot.
    */
   private resolveRefreshSlots = (
     domIds: ReadonlyArray<string>,
@@ -690,8 +726,8 @@ export class AdService {
         slot => domIds.some(domId => domId === slot.domId) && allowed.has(slot.behaviour.loaded)
       )
       .filter(isSlotAvailable(this.window))
-      // if sizesOverride is provided, override the sizes of the slots
-      .map(slot => (options?.sizesOverride ? { ...slot, sizes: options.sizesOverride } : slot));
+      // apply the sizesOverride and targeting of the refresh call
+      .map(slot => deriveRefreshSlot(slot, options));
 
     if (domIds.length !== availableSlots.length) {
       const slotsInConfigOnly = availableSlots.filter(slot =>

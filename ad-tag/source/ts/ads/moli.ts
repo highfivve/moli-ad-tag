@@ -772,24 +772,22 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
 
   function refreshInfiniteAdSlot(
     domId: string,
-    idOfConfiguredSlot: string
+    idOfConfiguredSlot: string,
+    options?: MoliRuntime.RefreshInfiniteAdSlotOptions
   ): Promise<'queued' | 'refreshed'> {
+    const infiniteSlot: MoliRuntime.IRefreshInfiniteSlot = options
+      ? { artificialDomId: domId, idOfConfiguredSlot, options }
+      : { artificialDomId: domId, idOfConfiguredSlot };
     switch (state.state) {
       case 'configurable':
       case 'configured': {
-        state.runtimeConfig.refreshInfiniteSlots.push({
-          artificialDomId: domId,
-          idOfConfiguredSlot: idOfConfiguredSlot
-        });
+        state.runtimeConfig.refreshInfiniteSlots.push(infiniteSlot);
         return Promise.resolve('queued');
       }
       // if requestAds is currently called we batch the refreshAdSlot calls until
       // we hit the 'spa-finished' state. If the user already navigated, the call is for the next page.
       case 'spa-requestAds':
-        selectSpaQueue(state).refreshInfiniteSlots.push({
-          artificialDomId: domId,
-          idOfConfiguredSlot: idOfConfiguredSlot
-        });
+        selectSpaQueue(state).refreshInfiniteSlots.push(infiniteSlot);
         return Promise.resolve('queued');
       // If we arrive in the spa-finished state we refresh slots immediately and don't batch them
       // until the next requestAds() call arrives
@@ -798,11 +796,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         const validateLocation = state.config.spa?.validateLocation ?? 'href';
         if (allowRefreshAdSlot(validateLocation, state.href, window.location)) {
           return adService
-            .refreshInfiniteAdSlots(
-              [{ artificialDomId: domId, idOfConfiguredSlot: idOfConfiguredSlot }],
-              state.config,
-              state.runtimeConfig
-            )
+            .refreshInfiniteAdSlots([infiniteSlot], state.config, state.runtimeConfig)
             .then(() => 'refreshed');
         } else {
           // requestAds() hasn't been called yet, but some ad slot is already ready to be requested.
@@ -810,10 +804,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
           // hands to adService - mirroring how refreshAdSlot queues into
           // nextRuntimeConfig.refreshSlots. state.runtimeConfig is reset on the transition and
           // would silently drop the slot.
-          state.nextRuntimeConfig.refreshInfiniteSlots.push({
-            artificialDomId: domId,
-            idOfConfiguredSlot: idOfConfiguredSlot
-          });
+          state.nextRuntimeConfig.refreshInfiniteSlots.push(infiniteSlot);
           return Promise.resolve('queued');
         }
       // if the ad tag is currently requesting ads or already finished doesn't matter
@@ -821,11 +812,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
       case 'finished':
       case 'requestAds': {
         return adService
-          .refreshInfiniteAdSlots(
-            [{ artificialDomId: domId, idOfConfiguredSlot: idOfConfiguredSlot }],
-            state.config,
-            state.runtimeConfig
-          )
+          .refreshInfiniteAdSlots([infiniteSlot], state.config, state.runtimeConfig)
           .then(() => 'refreshed');
       }
       default: {

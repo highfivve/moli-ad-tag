@@ -583,6 +583,33 @@ describe('AdService', () => {
         );
       });
 
+      it('should warn naming the domIds if a queued refreshBucket call with options matches slots that are not manual', async () => {
+        const eager = { ...eagerAdSlot(), behaviour: { loaded: 'eager', bucket: 'b1' } } as AdSlot;
+        const manual = {
+          ...manualAdSlot(),
+          behaviour: { loaded: 'manual', bucket: 'b1' }
+        } as AdSlot;
+        addToDom([eager, manual]);
+        const adService = makeAdService();
+        const warnStub = sandbox.stub();
+        adService.setLogger({ ...noopLogger, warn: warnStub });
+        await adService.requestAds(
+          { ...emptyConfig, buckets: { enabled: true }, slots: [eager, manual] },
+          {
+            ...emptyRuntimeConfig,
+            refreshBuckets: [
+              { bucket: 'b1', options: { loaded: 'eager', targeting: { passback: 'true' } } }
+            ]
+          }
+        );
+        expect(warnStub).to.have.been.calledWithMatch(
+          'AdService',
+          Sinon.match(eager.domId).and(Sinon.match('b1')),
+          Sinon.match.any
+        );
+        expect(warnStub).to.not.have.been.calledWithMatch('AdService', Sinon.match(manual.domId));
+      });
+
       it('should drop a queued call for a slot that is not configured with a warning naming the domId', async () => {
         const { result, warnStub } = await requestAdsWithQueue([], [{ domId: 'not-configured' }]);
         expect(result).to.be.deep.eq([]);
@@ -1046,6 +1073,24 @@ describe('AdService', () => {
       ...eagerAdSlot(),
       behaviour: { loaded: 'infinite', selector: '.ad-infinite' }
     };
+
+    it('should merge the Refresh Targeting into a copy of the slot, ignoring the format key moli manages', async () => {
+      const adService = makeAdService();
+      const runSpy = sandbox.spy(adService.getAdPipeline(), 'run');
+      const slot: AdSlot = { ...manualAdSlot(), gpt: { targeting: { position: 'top', f: '5' } } };
+      addToDom([slot]);
+      const config: MoliConfig = { ...emptyConfig, slots: [slot] };
+      await adService.refreshAdSlots([slot.domId], config, emptyRuntimeConfig, {
+        targeting: { passback: 'true', position: 'bottom', f: 'x' }
+      });
+      const [requestedSlot] = runSpy.firstCall.args[0] as AdSlot[];
+      expect(requestedSlot.gpt?.targeting).to.be.deep.eq({
+        position: 'bottom',
+        f: '5',
+        passback: 'true'
+      });
+      expect(config.slots[0].gpt?.targeting).to.be.deep.eq({ position: 'top', f: '5' });
+    });
 
     it('should do nothing if domIds is empty', async () => {
       const adService = makeAdService();

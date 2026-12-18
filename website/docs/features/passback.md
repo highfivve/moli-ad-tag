@@ -301,6 +301,18 @@ These parameters are preserved in subsequent ad requests, allowing for:
 - Analytics and reporting on passback performance
 - Custom logic based on passback origin
 
+A page widget (e.g. Inline AI) that hands an impression back can't use the bridge. It passes the same
+keys as [Refresh Targeting](./targeting.md#refresh-targeting) with its refresh call instead:
+
+```ts
+window.moli.refreshInfiniteAdSlot(domId, 'gf_content_x', {
+  targeting: { passback: 'true', passbackOrigin: 'inlineAI' }
+});
+```
+
+Refresh Targeting lasts one ad request. As it sets `passback`, the bridge doesn't pass back the
+creative of that ad request again.
+
 ## Security Considerations {#security-considerations}
 
 ### Origin Validation

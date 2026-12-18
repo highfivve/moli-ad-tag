@@ -400,6 +400,35 @@ describe('a9', () => {
       );
     });
 
+    it('should not send the Refresh Targeting of a refresh call to Amazon TAM', async () => {
+      const fetchBidsSpy = sandbox.spy(dom.window.apstag, 'fetchBids');
+      const step = a9RequestBids(a9ConfigStub);
+
+      const domId = getDomId();
+      const slotDefinition = createSlotDefinitions(domId, {});
+      // the slot a refresh call with `targeting` derives from the config slot
+      const refreshedSlot: MoliRuntime.SlotDefinition = {
+        ...slotDefinition,
+        moliSlot: {
+          ...slotDefinition.moliSlot,
+          gpt: { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } }
+        }
+      };
+      await step(contextWithConsent, [refreshedSlot]);
+      expect(fetchBidsSpy).to.have.been.calledOnceWithExactly(
+        {
+          slots: [
+            {
+              slotID: domId,
+              slotName: slotDefinition.adSlot.getAdUnitPath(),
+              sizes: mediumRec
+            }
+          ]
+        },
+        Sinon.match.func
+      );
+    });
+
     it('should fetchBids only for un-throttled slots', async () => {
       const addAdUnitsSpy = sandbox.spy(dom.window.apstag, 'fetchBids');
       const step = a9RequestBids(a9ConfigStub);

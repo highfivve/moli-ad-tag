@@ -279,6 +279,24 @@ export namespace MoliRuntime {
      * moli.refreshAdSlots(['content_1'], { loaded: 'eager' });
      * ```
      *
+     * ## Refresh Targeting
+     *
+     * Key-values for Google Ad Manager on this ad request only, e.g. to mark an impression that a page
+     * widget hands back to the publisher's ads as a passback.
+     *
+     * ```javascript
+     * moli.refreshAdSlot('content_1', { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } });
+     * ```
+     *
+     * - Lifetime: one ad request. moli clears the keys on the next refresh of the slot, unless that
+     *   refresh call sets them again. A bridge passback of the same render still sees them, and a call
+     *   that sets `passback: 'true'` blocks a bridge passback of the same render.
+     * - Precedence per key: refresh call > slot config `gpt.targeting` > page `keyValues`. Keys that moli
+     *   manages itself win: the Prebid (`hb_*`) and Amazon TAM keys overwrite them, the format key (`f`) of a
+     *   call is ignored.
+     * - Google Ad Manager only, not sent to Prebid or Amazon TAM.
+     * - If the same domId is queued twice, the last call wins, the targeting is not merged.
+     *
      * @param domId - identifies the ad slot or ad slots
      * @param options - optional options to override the default refreshing behaviour
      */
@@ -307,13 +325,29 @@ export namespace MoliRuntime {
      * - the corresponding CSS selector is used as `selector` in the configuration of the one ad slot that has an `infinite` laading behavior
      * - the same CSS selector is used in the lazy-loading module
      *
+     * ## Refresh Targeting
+     *
+     * Key-values for Google Ad Manager on this ad request only. Inline AI hands an impression back to the
+     * publisher's ads like this:
+     *
+     * ```javascript
+     * moli.refreshInfiniteAdSlot(domId, 'gf_content_x', {
+     *   targeting: { passback: 'true', passbackOrigin: 'inlineAI' }
+     * });
+     * ```
+     *
+     * Same rules as for `refreshAdSlot`: the keys last one ad request, the call wins over the slot config
+     * `gpt.targeting` and page `keyValues`, and they are sent to Google Ad Manager only.
+     *
      * @param domId - the domId of the newly created ad slot
      * @param idOfConfiguredSlot - the domId of the configured ad slot with an `infinite` loading behaviour whose config should be copied
+     * @param options - optional options of the call, e.g. Refresh Targeting
      */
 
     refreshInfiniteAdSlot(
       domId: string,
-      idOfConfiguredSlot: string
+      idOfConfiguredSlot: string,
+      options?: RefreshInfiniteAdSlotOptions
     ): Promise<'queued' | 'refreshed'>;
 
     /**
@@ -326,6 +360,15 @@ export namespace MoliRuntime {
      * ad server if the `refreshAdSlot` calls are before the ad tag is loaded.
      *
      * See the `refreshAdSlot` method for more information on how to refresh ad slots.
+     *
+     * ## Refresh Targeting
+     *
+     * Key-values for Google Ad Manager on the next ad request of every slot in the bucket. Same rules as
+     * for `refreshAdSlot`.
+     *
+     * ```javascript
+     * moli.refreshBucket('content', { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } });
+     * ```
      *
      * @param bucket - identifies the bucket
      * @param options - optional options to override the default refreshing behaviour
@@ -703,6 +746,40 @@ export namespace MoliRuntime {
        */
       readonly timeoutMs?: number;
     };
+
+    /**
+     * Refresh Targeting: key-values sent to Google Ad Manager with this refresh call only.
+     *
+     * The keys are set on the GAM ad slot for exactly the next ad request of each slot the call
+     * refreshes. moli clears them again on the following refresh of the slot, unless that refresh
+     * call sets them again. See `refreshAdSlot` for details and an example.
+     *
+     * - Precedence per key: refresh call > slot config `gpt.targeting` > page `keyValues`.
+     * - Google Ad Manager only. The keys are not sent to Prebid or Amazon TAM.
+     * - Keys that moli manages itself win: the Prebid (`hb_*`) and Amazon TAM keys overwrite keys of the
+     *   same name, the format key (`f`) is ignored.
+     */
+    readonly targeting?: RefreshTargeting;
+  }
+
+  /**
+   * Key-values passed with a single refresh call. They are valid only for the next ad request of the
+   * refreshed slots.
+   */
+  export type RefreshTargeting = Readonly<Record<string, string | string[]>>;
+
+  /**
+   * ## Refresh Infinite Ad Slot Options
+   *
+   * Options of a single `refreshInfiniteAdSlot` call.
+   */
+  export interface RefreshInfiniteAdSlotOptions {
+    /**
+     * Refresh Targeting: key-values sent to Google Ad Manager with this refresh call only.
+     *
+     * Same behaviour as `RefreshAdSlotsOptions.targeting`.
+     */
+    readonly targeting?: RefreshTargeting;
   }
 
   /**
@@ -748,6 +825,11 @@ export namespace MoliRuntime {
      * config.
      */
     readonly idOfConfiguredSlot: string;
+
+    /**
+     * optional options of the call
+     */
+    readonly options?: RefreshInfiniteAdSlotOptions;
   };
 
   /**

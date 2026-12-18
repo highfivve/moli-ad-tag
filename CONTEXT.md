@@ -42,6 +42,21 @@ the window that asked, never by broadcast. There is no origin check on any bridg
 Messages: `h5.adunit.passback` and `h5.adunit.refresh` (a creative declaring it has no ad) and
 `h5.ortb2` (a creative asking for the [Page Content]).
 
+### Passback
+A party giving an impression back to the publisher's ads because it has nothing to show there: a
+creative through the [Bridge] (`h5.adunit.passback`), or a page widget such as Inline AI through
+[Refresh Targeting]. Either way the ad request is marked with the GAM keys `passback=true` and
+`passbackOrigin` (who gave the impression back), so ad ops can target and report on it.
+
+### Refresh Targeting
+Key-values passed with one refresh call (`refreshAdSlot`, `refreshInfiniteAdSlot`,
+`refreshBucket`), valid only for the next ad request of each refreshed slot. Google Ad Manager
+only. Per key it wins over slot targeting, which wins over page targeting. moli clears the keys on
+the slot's next refresh unless that call sets them again (ADR 0017); a bridge [Passback] of the
+same render still sees them.
+_Avoid_: custom targeting (GAM's word for all key-values), slot targeting (the configured
+`gpt.targeting`, lasts for the page), page targeting (`keyValues`, every slot).
+
 ### Label Condition
 A predicate over the active labels, expressed as exactly one of `labelAll` (every listed
 label active), `labelAny` (at least one active), or `labelNone` (none active).

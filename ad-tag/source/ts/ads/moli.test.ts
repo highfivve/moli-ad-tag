@@ -6,7 +6,7 @@ import * as Sinon from 'sinon';
 import { MoliRuntime } from '../types/moliRuntime';
 import { createMoliTag } from './moli';
 import { initAdTag } from './moliGlobal';
-import { createGoogletagStub } from '../stubs/googletagStubs';
+import { createGoogletagStub, googleAdSlotStub } from '../stubs/googletagStubs';
 import { pbjsStub } from '../stubs/prebidjsStubs';
 import { emptyConfig, newEmptyConfig, newNoopLogger } from '../stubs/moliStubs';
 import IConfigurable = MoliRuntime.state.IConfigurable;
@@ -1239,6 +1239,366 @@ describe('moli', () => {
           expect(runsWithSlot).to.have.length(1);
           const slot = runsWithSlot[0].slots.find(slot => slot.domId === manualSlotDomId);
           expect(slot?.sizes).to.be.deep.eq(allSizes);
+        });
+      });
+    });
+
+    describe('Refresh Targeting', () => {
+      const manualSlotDomId = 'rt-manual-slot';
+      const bucketSlotDomId = 'rt-bucket-slot';
+      const configuredInfiniteSlotDomId = 'rt-infinite-slot';
+      const artificialInfiniteSlotDomId = 'rt-infinite-slot-1';
+      const targeting = { passback: 'true', passbackOrigin: 'inlineAI' };
+
+      const appendDiv = (domId: string): void => {
+        const div = jsDomWindow.document.createElement('div');
+        div.id = domId;
+        jsDomWindow.document.body.appendChild(div);
+      };
+
+      const mkSlot = (domId: string, behaviour: AdSlot['behaviour']): AdSlot => {
+        appendDiv(domId);
+        return {
+          domId,
+          adUnitPath: `/123/${domId}`,
+          sizes: [],
+          position: 'in-page',
+          sizeConfig: [],
+          behaviour
+        };
+      };
+
+      // refreshes triggered at the end of a requestAds cycle are not awaited by the cycle itself
+      const tick = (): Promise<unknown> => new Promise(resolve => setTimeout(resolve, 0));
+
+      /** an ad request sent to GAM: the slot and its slot targeting at the time of the request */
+      type GamRequest = { domId: string; targeting: Record<string, string[]> };
+
+      /**
+       * Lets the googletag stub keep its defined slots, like gpt.js does, and records the slot
+       * targeting of every slot at the time it is refreshed.
+       */
+      const recordGamRequests = (): GamRequest[] => {
+        const requests: GamRequest[] = [];
+        let gptSlots: googletag.IAdSlot[] = [];
+        const { googletag } = jsDomWindow;
+        sandbox.stub(googletag, 'defineSlot').callsFake((adUnitPath, _sizes, domId) => {
+          const gptSlot = googleAdSlotStub(adUnitPath, domId as string);
+          gptSlots.push(gptSlot);
+          return gptSlot;
+        });
+        sandbox.stub(googletag, 'destroySlots').callsFake(slots => {
+          gptSlots = slots ? gptSlots.filter(gptSlot => !slots.includes(gptSlot)) : [];
+          return true;
+        });
+        sandbox.stub(googletag.pubads(), 'getSlots').callsFake(() => gptSlots);
+        sandbox.stub(googletag.pubads(), 'refresh').callsFake(slots =>
+          slots?.forEach(gptSlot =>
+            requests.push({
+              domId: gptSlot.getSlotElementId(),
+              targeting: Object.fromEntries(
+                gptSlot.getTargetingKeys().map(key => [key, gptSlot.getTargeting(key)])
+              )
+            })
+          )
+        );
+        return requests;
+      };
+
+      const requestsOf = (requests: GamRequest[], domId: string): GamRequest[] =>
+        requests.filter(request => request.domId === domId);
+
+      const slotConfig = (configuredTargeting?: Record<string, string>): AdSlot[] => {
+        const gpt = configuredTargeting ? { gpt: { targeting: configuredTargeting } } : {};
+        const slots = [
+          { ...mkSlot(manualSlotDomId, { loaded: 'manual' }), ...gpt },
+          { ...mkSlot(bucketSlotDomId, { loaded: 'manual', bucket: 'bucket1' }), ...gpt },
+          { ...mkSlot(configuredInfiniteSlotDomId, { loaded: 'infinite' }), ...gpt }
+        ];
+        // the artificial infinite slot only exists in the DOM
+        appendDiv(artificialInfiniteSlotDomId);
+        return slots;
+      };
+
+      type Api = {
+        name: 'refreshAdSlot' | 'refreshInfiniteAdSlot' | 'refreshBucket';
+        bucketsEnabled: boolean;
+        /** the domId of the slot the call loads */
+        loadedDomId: string;
+        call: (
+          adTag: MoliTag,
+          targeting?: MoliRuntime.RefreshTargeting
+        ) => Promise<'queued' | 'refreshed'>;
+      };
+
+      const apis: Api[] = [
+        {
+          name: 'refreshAdSlot',
+          bucketsEnabled: false,
+          loadedDomId: manualSlotDomId,
+          call: (adTag, targeting) =>
+            adTag.refreshAdSlot(manualSlotDomId, targeting ? { targeting } : undefined)
+        },
+        {
+          name: 'refreshInfiniteAdSlot',
+          bucketsEnabled: false,
+          loadedDomId: artificialInfiniteSlotDomId,
+          call: (adTag, targeting) =>
+            adTag.refreshInfiniteAdSlot(
+              artificialInfiniteSlotDomId,
+              configuredInfiniteSlotDomId,
+              targeting ? { targeting } : undefined
+            )
+        },
+        {
+          name: 'refreshBucket',
+          bucketsEnabled: true,
+          loadedDomId: bucketSlotDomId,
+          call: (adTag, targeting) =>
+            adTag.refreshBucket('bucket1', targeting ? { targeting } : undefined)
+        }
+      ];
+
+      type CallState =
+        | 'configurable'
+        | 'configured'
+        | 'finished'
+        | 'spa-requestAds (first cycle)'
+        | 'spa-requestAds (later cycle)'
+        | 'spa-finished (same page)'
+        | 'spa-finished (navigated)';
+
+      const callStates: CallState[] = [
+        'configurable',
+        'configured',
+        'finished',
+        'spa-requestAds (first cycle)',
+        'spa-requestAds (later cycle)',
+        'spa-finished (same page)',
+        'spa-finished (navigated)'
+      ];
+
+      /**
+       * Makes the refresh call in the given state and drives the ad tag through the requestAds()
+       * cycle that loads it.
+       */
+      const callInState = async (
+        callState: CallState,
+        api: Api,
+        call: (adTag: MoliTag) => Promise<'queued' | 'refreshed'>
+      ): Promise<MoliTag> => {
+        const isSpa = callState.startsWith('spa-');
+        dom.reconfigure({ url: 'http://localhost/page-1' });
+        const config: MoliConfig = {
+          ...defaultConfig,
+          slots: slotConfig(),
+          buckets: { enabled: api.bucketsEnabled },
+          spa: isSpa ? { enabled: true, validateLocation: 'href' } : undefined
+        };
+        const adTag = createMoliTag(jsDomWindow);
+        switch (callState) {
+          case 'configurable':
+            await call(adTag);
+            await adTag.configure(config);
+            await adTag.requestAds();
+            break;
+          case 'configured':
+            await adTag.configure(config);
+            await call(adTag);
+            await adTag.requestAds();
+            break;
+          case 'finished':
+          case 'spa-finished (same page)':
+            await adTag.configure(config);
+            await adTag.requestAds();
+            await call(adTag);
+            break;
+          case 'spa-requestAds (first cycle)': {
+            await adTag.configure(config);
+            const requestAds = adTag.requestAds();
+            await call(adTag);
+            await requestAds;
+            break;
+          }
+          case 'spa-requestAds (later cycle)': {
+            await adTag.configure(config);
+            await adTag.requestAds();
+            dom.reconfigure({ url: 'http://localhost/page-2' });
+            const requestAds = adTag.requestAds();
+            await call(adTag);
+            await requestAds;
+            break;
+          }
+          case 'spa-finished (navigated)':
+            await adTag.configure(config);
+            await adTag.requestAds();
+            dom.reconfigure({ url: 'http://localhost/page-2' });
+            await call(adTag);
+            await adTag.requestAds();
+            break;
+        }
+        await tick();
+        return adTag;
+      };
+
+      apis.forEach(api => {
+        describe(api.name, () => {
+          callStates.forEach(callState => {
+            it(`should send the targeting to GAM with the ad request when called in state ${callState}`, async () => {
+              const requests = recordGamRequests();
+              const adTag = await callInState(callState, api, adTag => api.call(adTag, targeting));
+
+              const slotRequests = requestsOf(requests, api.loadedDomId);
+              expect(slotRequests).to.have.length(1);
+              expect(slotRequests[0].targeting).to.deep.include({
+                passback: ['true'],
+                passbackOrigin: ['inlineAI']
+              });
+              // config slots are never changed
+              adTag.getConfig()?.slots.forEach(slot => expect(slot.gpt).to.be.undefined);
+            });
+          });
+
+          it('should clear the targeting on the next refresh of the slot', async () => {
+            const requests = recordGamRequests();
+            const adTag = await callInState('finished', api, adTag => api.call(adTag, targeting));
+            await api.call(adTag);
+
+            const slotRequests = requestsOf(requests, api.loadedDomId);
+            expect(slotRequests).to.have.length(2);
+            expect(slotRequests[1].targeting).to.not.have.any.keys('passback', 'passbackOrigin');
+          });
+
+          it('should keep the keys that the next refresh call sets again', async () => {
+            const requests = recordGamRequests();
+            const adTag = await callInState('finished', api, adTag => api.call(adTag, targeting));
+            await api.call(adTag, { passback: 'true', foo: 'bar' });
+
+            const slotRequests = requestsOf(requests, api.loadedDomId);
+            expect(slotRequests).to.have.length(2);
+            expect(slotRequests[1].targeting).to.deep.include({
+              passback: ['true'],
+              foo: ['bar']
+            });
+            expect(slotRequests[1].targeting).to.not.have.any.keys('passbackOrigin');
+          });
+        });
+      });
+
+      it('should send the targeting of the call to GAM only for the slots of the call', async () => {
+        const requests = recordGamRequests();
+        const otherSlot = mkSlot('rt-other-manual-slot', { loaded: 'manual' });
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({ ...defaultConfig, slots: [...slotConfig(), otherSlot] });
+        await adTag.refreshAdSlot(manualSlotDomId, { targeting });
+        await adTag.refreshAdSlot(otherSlot.domId);
+        await adTag.requestAds();
+
+        // both queued slots are requested with one GAM request
+        expect(requests.map(request => request.domId)).to.have.members([
+          manualSlotDomId,
+          otherSlot.domId
+        ]);
+        expect(requestsOf(requests, otherSlot.domId)[0].targeting).to.not.have.any.keys(
+          'passback',
+          'passbackOrigin'
+        );
+      });
+
+      it('should let the refresh call win over the slot config targeting per key', async () => {
+        const requests = recordGamRequests();
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({
+          ...defaultConfig,
+          slots: slotConfig({ passback: 'false', position: 'top' })
+        });
+        await adTag.requestAds();
+        await adTag.refreshAdSlot(manualSlotDomId, { targeting: { passback: 'true' } });
+        await adTag.refreshAdSlot(manualSlotDomId);
+
+        const [refreshed, next] = requestsOf(requests, manualSlotDomId);
+        expect(refreshed.targeting).to.deep.include({ passback: ['true'], position: ['top'] });
+        // the slot config targeting applies again on the next ad request
+        expect(next.targeting).to.deep.include({ passback: ['false'], position: ['top'] });
+        expect(adTag.getConfig()?.slots[0].gpt?.targeting).to.be.deep.eq({
+          passback: 'false',
+          position: 'top'
+        });
+      });
+
+      it('should set the targeting on the slot, which overrides page key-values in GAM', async () => {
+        const requests = recordGamRequests();
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({ ...defaultConfig, slots: slotConfig() });
+        adTag.setTargeting('passbackOrigin', 'page');
+        await adTag.requestAds();
+        await adTag.refreshAdSlot(manualSlotDomId, { targeting });
+
+        expect(requestsOf(requests, manualSlotDomId)[0].targeting).to.deep.include({
+          passbackOrigin: ['inlineAI']
+        });
+      });
+
+      it('should let the last queued call for the same domId win entirely, without merging the targeting', async () => {
+        const requests = recordGamRequests();
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.refreshAdSlot(manualSlotDomId, { targeting });
+        await adTag.refreshAdSlot(manualSlotDomId, { targeting: { foo: 'bar' } });
+        await adTag.configure({ ...defaultConfig, slots: slotConfig() });
+        await adTag.requestAds();
+
+        const slotRequests = requestsOf(requests, manualSlotDomId);
+        expect(slotRequests).to.have.length(1);
+        expect(slotRequests[0].targeting).to.deep.include({ foo: ['bar'] });
+        expect(slotRequests[0].targeting).to.not.have.any.keys('passback', 'passbackOrigin');
+      });
+
+      describe('bridge passback', () => {
+        const passback = (domId: string): void => {
+          jsDomWindow.dispatchEvent(
+            new dom.window.MessageEvent('message', {
+              data: JSON.stringify({
+                event: 'h5.adunit.passback',
+                domId,
+                passbackOrigin: 'creative'
+              })
+            })
+          );
+        };
+
+        const configureWithBridge = async (): Promise<MoliTag> => {
+          const adTag = createMoliTag(jsDomWindow);
+          await adTag.configure({
+            ...defaultConfig,
+            slots: slotConfig(),
+            bridge: { enabled: true }
+          });
+          await adTag.requestAds();
+          return adTag;
+        };
+
+        it('should keep the targeting for a bridge passback on the same render', async () => {
+          const requests = recordGamRequests();
+          const adTag = await configureWithBridge();
+          await adTag.refreshAdSlot(manualSlotDomId, { targeting: { foo: 'bar' } });
+          passback(manualSlotDomId);
+
+          const [refreshed, passedBack] = requestsOf(requests, manualSlotDomId);
+          expect(refreshed.targeting).to.deep.include({ foo: ['bar'] });
+          expect(passedBack.targeting).to.deep.include({
+            foo: ['bar'],
+            passback: ['true'],
+            passbackOrigin: ['creative']
+          });
+        });
+
+        it('should block a bridge passback after a refresh call that set passback=true', async () => {
+          const requests = recordGamRequests();
+          const adTag = await configureWithBridge();
+          await adTag.refreshAdSlot(manualSlotDomId, { targeting });
+          passback(manualSlotDomId);
+
+          expect(requestsOf(requests, manualSlotDomId)).to.have.length(1);
         });
       });
     });
