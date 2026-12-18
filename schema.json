@@ -6434,6 +6434,9 @@
             "missena": {
               "type": "number"
             },
+            "msft": {
+              "type": "number"
+            },
             "nanointeractive": {
               "type": "number"
             },
@@ -8614,6 +8617,9 @@
           "$ref": "#/definitions/modules.skin.YieldlabFormatFilter"
         },
         {
+          "$ref": "#/definitions/modules.skin.MicrosoftAdsFormatFilter"
+        },
+        {
           "$ref": "#/definitions/modules.skin.XandrFormatFilter"
         }
       ]
@@ -8627,6 +8633,20 @@
         },
         "bidder": {
           "const": "gumgum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bidder"
+      ],
+      "type": "object"
+    },
+    "modules.skin.MicrosoftAdsFormatFilter": {
+      "additionalProperties": false,
+      "description": "Partners buying skin demand via the Microsoft Ads (fka Xandr) platform",
+      "properties": {
+        "bidder": {
+          "const": "msft",
           "type": "string"
         }
       },
@@ -8747,6 +8767,7 @@
     },
     "modules.skin.XandrFormatFilter": {
       "additionalProperties": false,
+      "deprecated": "Xandr is now Microsoft Ads. Use {@link MicrosoftAdsFormatFilter } (`msft`) instead.",
       "description": "Partners buying skin demand via the Xandr platform",
       "properties": {
         "bidder": {
@@ -9482,6 +9503,7 @@
         "cwire",
         "appnexusAst",
         "appnexus",
+        "msft",
         "gumgum",
         "missena",
         "equativ",
@@ -10002,7 +10024,8 @@
     },
     "prebidjs.IAppNexusASTBid": {
       "additionalProperties": false,
-      "description": "AppNexus bid object.",
+      "deprecated": "Prebid deprecates the AppNexus adapter. Use {@link IMicrosoftAdsBid } instead.",
+      "description": "AppNexus bid object.\n\nStaila Media (`stailamedia`) still bids with this type until it moves to its own msft alias.",
       "properties": {
         "bidSource": {
           "$ref": "#/definitions/prebidjs.server.BidSource",
@@ -10053,6 +10076,7 @@
     },
     "prebidjs.IAppNexusASTParams": {
       "additionalProperties": false,
+      "deprecated": "Prebid deprecates the AppNexus adapter. Use {@link IMicrosoftAdsParams } instead.",
       "description": "AppNexusAST bid parameters.\n\nThe type definition may not be complete as only the actually used (or tested) fields are being modelled in this definition.",
       "properties": {
         "allowSmallerSizes": {
@@ -10265,6 +10289,9 @@
         },
         {
           "$ref": "#/definitions/prebidjs.IAppNexusASTBid"
+        },
+        {
+          "$ref": "#/definitions/prebidjs.IMicrosoftAdsBid"
         },
         {
           "$ref": "#/definitions/prebidjs.IGumGumBid"
@@ -11143,6 +11170,9 @@
         "missena": {
           "$ref": "#/definitions/prebidjs.IBidderSetting"
         },
+        "msft": {
+          "$ref": "#/definitions/prebidjs.IBidderSetting"
+        },
         "nanointeractive": {
           "$ref": "#/definitions/prebidjs.IBidderSetting"
         },
@@ -11549,6 +11579,7 @@
             "cwire",
             "appnexusAst",
             "appnexus",
+            "msft",
             "missena",
             "equativ",
             "improvedigital",
@@ -13225,6 +13256,201 @@
       },
       "type": "object"
     },
+    "prebidjs.IMicrosoftAdsBid": {
+      "additionalProperties": false,
+      "description": "Microsoft Ads bid object. Replaces the deprecated AppNexus adapter.",
+      "properties": {
+        "bidSource": {
+          "$ref": "#/definitions/prebidjs.server.BidSource",
+          "description": "Only available with the s2sTesting module. Overrides the global bidSource configuration"
+        },
+        "bidder": {
+          "const": "msft",
+          "description": "Unique code identifying the bidder. For bidder codes, see the [bidder param reference](https://prebid.org/dev-docs/bidders.html).",
+          "type": "string"
+        },
+        "labelAll": {
+          "description": "Used for [conditional ads](https://prebid.org/dev-docs/conditional-ad-units.html). Works with sizeConfig argument to [pbjs.setConfig](https://prebid.org/dev-docs/publisher-api-reference.html#setConfig-Configure-Responsive-Ads).\n\nNote: will be removed by the ad tag and thus hidden for prebid",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "labelAny": {
+          "description": "Used for [conditional ads](https://prebid.org/dev-docs/conditional-ad-units.html). Works with sizeConfig argument to [pbjs.setConfig](https://prebid.org/dev-docs/publisher-api-reference.html#setConfig-Configure-Responsive-Ads).\n\nNote: will be removed by the ad tag and thus hidden for prebid",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "params": {
+          "$ref": "#/definitions/prebidjs.IMicrosoftAdsParams",
+          "description": "Bid request parameters for a given bidder. For allowed params, see the [bidder param reference](https://prebid.org/dev-docs/bidders.html)."
+        }
+      },
+      "required": [
+        "bidder",
+        "params"
+      ],
+      "type": "object"
+    },
+    "prebidjs.IMicrosoftAdsParams": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allow_smaller_sizes": {
+              "description": "If true, ads smaller than the values in your ad unit's sizes array will be allowed to serve. Defaults to false.",
+              "type": "boolean"
+            },
+            "banner_frameworks": {
+              "description": "Banner API frameworks supported by the publisher.",
+              "examples": [
+                [
+                  1,
+                  2
+                ]
+              ],
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "ext_imp_id": {
+              "description": "Identifier of an externally generated auction.",
+              "examples": [
+                "bacbab02626452b097f6030b3c89ac05"
+              ],
+              "type": "string"
+            },
+            "ext_inv_code": {
+              "description": "Value used for reporting. Must be registered with Microsoft Monetize before it is logged.",
+              "examples": [
+                "10039"
+              ],
+              "type": "string"
+            },
+            "keywords": {
+              "description": "Comma-delimited `key=value` pairs, mapped to segment targeting on the buy side. Unlike AppNexus, every value needs its own key: `key=value1,key=value2`. A key without a value is allowed.\n\nFor keywords that apply to all ad units, use first party data (`ortb2.site.keywords`) instead.",
+              "examples": [
+                "pet=dog,food,brand=oldroy"
+              ],
+              "type": "string"
+            },
+            "placement_id": {
+              "description": "The Microsoft Monetize placement id. Integer only.",
+              "examples": [
+                11223344
+              ],
+              "type": "number"
+            },
+            "pubclick": {
+              "description": "Publisher click-tracking URL placeholder. Must be unencoded and last in the URL. Fires only if the winning creative uses Microsoft Monetize click tracking.",
+              "examples": [
+                "http://click.adserver.com/"
+              ],
+              "type": "string"
+            },
+            "traffic_source_code": {
+              "description": "Identifies the third-party source of this impression.",
+              "examples": [
+                "my_traffic_source"
+              ],
+              "type": "string"
+            },
+            "use_pmt_rule": {
+              "description": "If true, Microsoft Ads will return the net price to Prebid.js after publisher payment rules have been applied.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "placement_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allow_smaller_sizes": {
+              "description": "If true, ads smaller than the values in your ad unit's sizes array will be allowed to serve. Defaults to false.",
+              "type": "boolean"
+            },
+            "banner_frameworks": {
+              "description": "Banner API frameworks supported by the publisher.",
+              "examples": [
+                [
+                  1,
+                  2
+                ]
+              ],
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "ext_imp_id": {
+              "description": "Identifier of an externally generated auction.",
+              "examples": [
+                "bacbab02626452b097f6030b3c89ac05"
+              ],
+              "type": "string"
+            },
+            "ext_inv_code": {
+              "description": "Value used for reporting. Must be registered with Microsoft Monetize before it is logged.",
+              "examples": [
+                "10039"
+              ],
+              "type": "string"
+            },
+            "inv_code": {
+              "description": "The Microsoft Monetize inventory code.",
+              "examples": [
+                "abc123"
+              ],
+              "type": "string"
+            },
+            "keywords": {
+              "description": "Comma-delimited `key=value` pairs, mapped to segment targeting on the buy side. Unlike AppNexus, every value needs its own key: `key=value1,key=value2`. A key without a value is allowed.\n\nFor keywords that apply to all ad units, use first party data (`ortb2.site.keywords`) instead.",
+              "examples": [
+                "pet=dog,food,brand=oldroy"
+              ],
+              "type": "string"
+            },
+            "member": {
+              "description": "The Microsoft Monetize member id. Integer only.",
+              "examples": [
+                1234
+              ],
+              "type": "number"
+            },
+            "pubclick": {
+              "description": "Publisher click-tracking URL placeholder. Must be unencoded and last in the URL. Fires only if the winning creative uses Microsoft Monetize click tracking.",
+              "examples": [
+                "http://click.adserver.com/"
+              ],
+              "type": "string"
+            },
+            "traffic_source_code": {
+              "description": "Identifies the third-party source of this impression.",
+              "examples": [
+                "my_traffic_source"
+              ],
+              "type": "string"
+            },
+            "use_pmt_rule": {
+              "description": "If true, Microsoft Ads will return the net price to Prebid.js after publisher payment rules have been applied.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "inv_code",
+            "member"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Microsoft Ads bid parameters."
+    },
     "prebidjs.INanoInteractiveBid": {
       "additionalProperties": false,
       "description": "NanoInteractive bid object.",
@@ -13831,6 +14057,7 @@
             "invibes": {},
             "ix": {},
             "missena": {},
+            "msft": {},
             "nanointeractive": {},
             "nextMillennium": {},
             "ogury": {},
@@ -13873,6 +14100,7 @@
             "cwire",
             "appnexusAst",
             "appnexus",
+            "msft",
             "gumgum",
             "missena",
             "equativ",
@@ -16241,7 +16469,7 @@
         "rules": {
           "description": "`Rules` is an array of objects that a publisher can construct to provide fine-grained control over a given activity. For instance, you could set up a series of rules that says:\n\n- Amongst the bid adapters, BidderA is always allowed to receive user first-party data\n- Always let analytics adapters receive user first-party data\n- Otherwise, let the active privacy modules decide\n- if they refuse to decide, then the overall default is to allow the transmitting of user first-party data",
           "items": {
-            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Cstructure-248365657-226366-226369-248365657-226359-226369-248365657-226327-227155-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403%3E"
+            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Cstructure-248365657-230505-230508-248365657-230498-230508-248365657-230466-231294-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542%3E"
           },
           "type": "array"
         }
@@ -16251,7 +16479,7 @@
       ],
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivity<(alias-248365657-225270-225440-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031149092559&alias-248365657-225440-225573-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031210238678)>": {
+    "prebidjs.activitycontrols.IActivity<(alias-248365657-229409-229579-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421149092559&alias-248365657-229579-229712-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421210238678)>": {
       "additionalProperties": false,
       "properties": {
         "default": {
@@ -16261,7 +16489,7 @@
         "rules": {
           "description": "`Rules` is an array of objects that a publisher can construct to provide fine-grained control over a given activity. For instance, you could set up a series of rules that says:\n\n- Amongst the bid adapters, BidderA is always allowed to receive user first-party data\n- Always let analytics adapters receive user first-party data\n- Otherwise, let the active privacy modules decide\n- if they refuse to decide, then the overall default is to allow the transmitting of user first-party data",
           "items": {
-            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3C(alias-248365657-225270-225440-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031149092559%26alias-248365657-225440-225573-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031210238678)%3E"
+            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3C(alias-248365657-229409-229579-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421149092559%26alias-248365657-229579-229712-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421210238678)%3E"
           },
           "type": "array"
         }
@@ -16271,7 +16499,7 @@
       ],
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivity<alias-248365657-224815-225029-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-23940398888365>": {
+    "prebidjs.activitycontrols.IActivity<alias-248365657-228954-229168-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-24354298888365>": {
       "additionalProperties": false,
       "properties": {
         "default": {
@@ -16281,7 +16509,7 @@
         "rules": {
           "description": "`Rules` is an array of objects that a publisher can construct to provide fine-grained control over a given activity. For instance, you could set up a series of rules that says:\n\n- Amongst the bid adapters, BidderA is always allowed to receive user first-party data\n- Always let analytics adapters receive user first-party data\n- Otherwise, let the active privacy modules decide\n- if they refuse to decide, then the overall default is to allow the transmitting of user first-party data",
           "items": {
-            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Calias-248365657-224815-225029-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-23940398888365%3E"
+            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Calias-248365657-228954-229168-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-24354298888365%3E"
           },
           "type": "array"
         }
@@ -16291,7 +16519,7 @@
       ],
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivity<alias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090>": {
+    "prebidjs.activitycontrols.IActivity<alias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090>": {
       "additionalProperties": false,
       "properties": {
         "default": {
@@ -16301,7 +16529,7 @@
         "rules": {
           "description": "`Rules` is an array of objects that a publisher can construct to provide fine-grained control over a given activity. For instance, you could set up a series of rules that says:\n\n- Amongst the bid adapters, BidderA is always allowed to receive user first-party data\n- Always let analytics adapters receive user first-party data\n- Otherwise, let the active privacy modules decide\n- if they refuse to decide, then the overall default is to allow the transmitting of user first-party data",
           "items": {
-            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E"
+            "$ref": "#/definitions/prebidjs.activitycontrols.IActivityRule%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E"
           },
           "type": "array"
         }
@@ -16311,7 +16539,7 @@
       ],
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivityRule<(alias-248365657-225270-225440-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031149092559&alias-248365657-225440-225573-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031210238678)>": {
+    "prebidjs.activitycontrols.IActivityRule<(alias-248365657-229409-229579-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421149092559&alias-248365657-229579-229712-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421210238678)>": {
       "additionalProperties": false,
       "properties": {
         "allow": {
@@ -16374,7 +16602,7 @@
       },
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivityRule<alias-248365657-224815-225029-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-23940398888365>": {
+    "prebidjs.activitycontrols.IActivityRule<alias-248365657-228954-229168-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-24354298888365>": {
       "additionalProperties": false,
       "properties": {
         "allow": {
@@ -16434,7 +16662,7 @@
       },
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivityRule<alias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090>": {
+    "prebidjs.activitycontrols.IActivityRule<alias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090>": {
       "additionalProperties": false,
       "properties": {
         "allow": {
@@ -16489,7 +16717,7 @@
       },
       "type": "object"
     },
-    "prebidjs.activitycontrols.IActivityRule<structure-248365657-226366-226369-248365657-226359-226369-248365657-226327-227155-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403>": {
+    "prebidjs.activitycontrols.IActivityRule<structure-248365657-230505-230508-248365657-230498-230508-248365657-230466-231294-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542>": {
       "additionalProperties": false,
       "properties": {
         "allow": {
@@ -16545,7 +16773,7 @@
       "description": "Starting with version 7.52, Prebid.js introduced a centralized control mechanism for privacy-sensitive activities\n- such as accessing device storage or sharing data with partners.  These controls are intended to serve as building blocks for privacy protection mechanisms, allowing module developers or publishers to directly specify what should be permitted or avoided in any given regulatory environment.",
       "properties": {
         "accessDevice": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-224815-225029-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-23940398888365%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-228954-229168-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-24354298888365%3E",
           "description": "A component wants to use device storage.\n\nEffect when denied: Storage is disabled"
         },
         "enrichEids": {
@@ -16557,7 +16785,7 @@
           "description": "A Real-Time Data (RTD) submodule wants to add user first-party data to outgoing requests (`user.data` in ORTB)\n\nEffect when denied: User FPD is discarded"
         },
         "fetchBids": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E",
           "description": "A bid adapter wants to participate in an auction\n\nEffect when denied: Bidder is removed from the auction"
         },
         "reportAnalytics": {
@@ -16565,23 +16793,23 @@
           "description": "An analytics adapter is being enabled through `pbjs.enableAnalytics`\n\nEffect when denied: Adapter remains disabled"
         },
         "syncUser": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3C(alias-248365657-225270-225440-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031149092559%26alias-248365657-225440-225573-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-2394031210238678)%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3C(alias-248365657-229409-229579-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421149092559%26alias-248365657-229579-229712-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-2435421210238678)%3E",
           "description": "A bid adapter wants to fetch a [user sync](https://docs.prebid.org/dev-docs/publisher-api-reference/setConfig.html#setConfig-Configure-User-Syncing)\n\nEffect when denied: User sync is skipped"
         },
         "transmitEids": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E",
           "description": "A bid adapter or RTD submodule wants to access and/or transmit user IDs to their endpoint.\n\nEffect when denied: User IDs are hidden from the component"
         },
         "transmitPreciseGeo": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E",
           "description": "A bid adapter or RTD submodule wants to access and/or transmit precise geolocation data to their endpoint.\n\nEffect when denied: Component is allowed only 2-digit precision for latitude and longitude"
         },
         "transmitTid": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E",
           "description": "A bid adapter or RTD submodule wants to access and/or transmit globally unique transaction IDs to their endpoint.\n\nEffect when denied: Transaction IDs are hidden from the component"
         },
         "transmitUfpd": {
-          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-225029-225270-248365657-224234-230337-248365657-224119-230337-248365657-195-239402-248365657-168-239402-248365657-0-239403187177090%3E",
+          "$ref": "#/definitions/prebidjs.activitycontrols.IActivity%3Calias-248365657-229168-229409-248365657-228373-234476-248365657-228258-234476-248365657-195-243541-248365657-168-243541-248365657-0-243542187177090%3E",
           "description": "A bid adapter or RTD submodule wants to access and/or transmit user FPD to their endpoint.\n\nEffect when denied: User FPD is hidden from the component"
         }
       },
@@ -17366,6 +17594,9 @@
         "missena": {
           "$ref": "#/definitions/prebidjs.currency.ICurrency"
         },
+        "msft": {
+          "$ref": "#/definitions/prebidjs.currency.ICurrency"
+        },
         "nanointeractive": {
           "$ref": "#/definitions/prebidjs.currency.ICurrency"
         },
@@ -17468,6 +17699,7 @@
         "cwire",
         "appnexusAst",
         "appnexus",
+        "msft",
         "gumgum",
         "missena",
         "equativ",
@@ -19132,6 +19364,7 @@
         "invibes": {},
         "ix": {},
         "missena": {},
+        "msft": {},
         "nanointeractive": {},
         "nextMillennium": {},
         "ogury": {},
@@ -19462,6 +19695,9 @@
               "$ref": "#/definitions/prebidjs.server.BidderControl"
             },
             "missena": {
+              "$ref": "#/definitions/prebidjs.server.BidderControl"
+            },
+            "msft": {
               "$ref": "#/definitions/prebidjs.server.BidderControl"
             },
             "nanointeractive": {

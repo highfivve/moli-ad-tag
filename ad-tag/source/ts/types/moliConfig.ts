@@ -2407,9 +2407,18 @@ export namespace modules {
 
     /**
      * Partners buying skin demand via the Xandr platform
+     *
+     * @deprecated Xandr is now Microsoft Ads. Use {@link MicrosoftAdsFormatFilter} (`msft`) instead.
      */
     export type XandrFormatFilter = {
       readonly bidder: typeof prebidjs.AppNexusAst | typeof prebidjs.AppNexus;
+    };
+
+    /**
+     * Partners buying skin demand via the Microsoft Ads (fka Xandr) platform
+     */
+    export type MicrosoftAdsFormatFilter = {
+      readonly bidder: typeof prebidjs.MicrosoftAds;
     };
 
     /**
@@ -2426,6 +2435,7 @@ export namespace modules {
       | DSPXFormatFilter
       | VisxFormatFilter
       | YieldlabFormatFilter
+      | MicrosoftAdsFormatFilter
       | XandrFormatFilter;
 
     export type SkinConfig = {
