@@ -1242,6 +1242,315 @@ describe('moli', () => {
         });
       });
     });
+
+    describe('calls made while a single page application is requesting ads', () => {
+      const manualSlotDomId = 'spa-manual-slot';
+      const bucketSlotDomId = 'spa-bucket-slot';
+      const configuredInfiniteSlotDomId = 'spa-infinite-slot';
+      const artificialInfiniteSlotDomId = 'spa-infinite-slot-1';
+
+      const appendDiv = (domId: string): void => {
+        const div = jsDomWindow.document.createElement('div');
+        div.id = domId;
+        jsDomWindow.document.body.appendChild(div);
+      };
+
+      const mkSlot = (domId: string, behaviour: AdSlot['behaviour']): AdSlot => {
+        appendDiv(domId);
+        return {
+          domId,
+          adUnitPath: `/123/${domId}`,
+          sizes: [],
+          position: 'in-page',
+          sizeConfig: [],
+          behaviour
+        };
+      };
+
+      // refreshes triggered at the end of a requestAds cycle are not awaited by the cycle itself
+      const tick = (): Promise<unknown> => new Promise(resolve => setTimeout(resolve, 0));
+
+      type Api = {
+        name: 'refreshAdSlot' | 'refreshInfiniteAdSlot' | 'refreshBucket';
+        bucketsEnabled: boolean;
+        /** the domId of the slot the call loads */
+        loadedDomId: string;
+        call: (adTag: MoliTag) => Promise<'queued' | 'refreshed'>;
+      };
+
+      const apis: Api[] = [
+        {
+          name: 'refreshAdSlot',
+          bucketsEnabled: false,
+          loadedDomId: manualSlotDomId,
+          call: adTag => adTag.refreshAdSlot(manualSlotDomId)
+        },
+        {
+          name: 'refreshInfiniteAdSlot',
+          bucketsEnabled: false,
+          loadedDomId: artificialInfiniteSlotDomId,
+          call: adTag =>
+            adTag.refreshInfiniteAdSlot(artificialInfiniteSlotDomId, configuredInfiniteSlotDomId)
+        },
+        {
+          name: 'refreshBucket',
+          bucketsEnabled: true,
+          loadedDomId: bucketSlotDomId,
+          call: adTag => adTag.refreshBucket('bucket1')
+        }
+      ];
+
+      type Cycle = 'first' | 'later';
+
+      /** what the user does after requestAds() was called and before the refresh call */
+      type Navigation = 'none' | 'navigated' | 'navigated and requestAds() called again';
+
+      /**
+       * Makes the call while the given SPA cycle is requesting ads, after the given navigation.
+       * Waits for all running requestAds() calls, then navigates and calls requestAds() for the
+       * following page. Returns how often the slot was loaded before and on the following page.
+       */
+      const callDuringSpaRequestAds = async (
+        api: Api,
+        cycle: Cycle,
+        navigation: Navigation
+      ): Promise<{
+        loadsBeforeFollowingPage: number;
+        loadsOnFollowingPage: number;
+        followingPageState: string;
+      }> => {
+        const runSpy = sandbox.spy(AdPipeline.prototype, 'run');
+        const countLoads = (): number =>
+          runSpy
+            .getCalls()
+            .filter(call => call.args[0].some(slot => slot.domId === api.loadedDomId)).length;
+
+        const slots = [
+          mkSlot(manualSlotDomId, { loaded: 'manual' }),
+          mkSlot(bucketSlotDomId, { loaded: 'manual', bucket: 'bucket1' }),
+          mkSlot(configuredInfiniteSlotDomId, { loaded: 'infinite' })
+        ];
+        // the artificial infinite slot only exists in the DOM
+        appendDiv(artificialInfiniteSlotDomId);
+
+        dom.reconfigure({ url: 'http://localhost/page-1' });
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({
+          ...defaultConfig,
+          slots,
+          buckets: { enabled: api.bucketsEnabled },
+          spa: { enabled: true, validateLocation: 'href' }
+        });
+
+        if (cycle === 'later') {
+          await adTag.requestAds();
+          expect(adTag.getState()).to.be.eq('spa-finished');
+          dom.reconfigure({ url: 'http://localhost/page-2' });
+        }
+
+        const runningRequestAds = [adTag.requestAds()];
+        expect(adTag.getState()).to.be.eq('spa-requestAds');
+        if (navigation !== 'none') {
+          dom.reconfigure({ url: 'http://localhost/next-page' });
+        }
+        if (navigation === 'navigated and requestAds() called again') {
+          runningRequestAds.push(adTag.requestAds());
+        }
+        expect(await api.call(adTag)).to.be.eq('queued');
+        await Promise.all(runningRequestAds);
+        await tick();
+        const loadsBeforeFollowingPage = countLoads();
+
+        dom.reconfigure({
+          url:
+            navigation === 'navigated'
+              ? // the user is already on the next page, requestAds() has not been called for it yet
+                'http://localhost/next-page'
+              : 'http://localhost/following-page'
+        });
+        const followingPage = await adTag.requestAds();
+        await tick();
+
+        return {
+          loadsBeforeFollowingPage,
+          loadsOnFollowingPage: countLoads() - loadsBeforeFollowingPage,
+          followingPageState: followingPage.state
+        };
+      };
+
+      const cycles: Cycle[] = ['first', 'later'];
+
+      /** the navigation and how often the slot is loaded before and on the following page */
+      const cases: { navigation: Navigation; title: string; before: number; following: number }[] =
+        [
+          {
+            navigation: 'none',
+            title: 'should load the slot in the current cycle if the user did not navigate',
+            before: 1,
+            following: 0
+          },
+          {
+            navigation: 'navigated',
+            title: 'should load the slot in the next cycle if the user navigated before the call',
+            before: 0,
+            following: 1
+          },
+          {
+            navigation: 'navigated and requestAds() called again',
+            title:
+              'should load the slot once in the cycle of the next page if requestAds() was already called for it',
+            before: 1,
+            following: 0
+          }
+        ];
+
+      apis.forEach(api => {
+        describe(api.name, () => {
+          cycles.forEach(cycle => {
+            describe(`on the ${cycle} SPA cycle`, () => {
+              cases.forEach(({ navigation, title, before, following }) => {
+                it(title, async () => {
+                  const result = await callDuringSpaRequestAds(api, cycle, navigation);
+
+                  expect(result.loadsBeforeFollowingPage).to.be.eq(before);
+                  expect(result.followingPageState).to.be.eq('spa-finished');
+                  expect(result.loadsOnFollowingPage).to.be.eq(following);
+                });
+              });
+            });
+          });
+        });
+      });
+
+      it('should reject a second requestAds() call for the same page during a later SPA cycle and still load the calls of the cycle', async () => {
+        const runSpy = sandbox.spy(AdPipeline.prototype, 'run');
+        const slots = [mkSlot(manualSlotDomId, { loaded: 'manual' })];
+        dom.reconfigure({ url: 'http://localhost/page-1' });
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({
+          ...defaultConfig,
+          slots,
+          spa: { enabled: true, validateLocation: 'href' }
+        });
+        await adTag.requestAds();
+        dom.reconfigure({ url: 'http://localhost/page-2' });
+
+        const requestAds = adTag.requestAds();
+        expect(await adTag.refreshAdSlot(manualSlotDomId)).to.be.eq('queued');
+        await expect(adTag.requestAds()).to.be.rejectedWith(
+          'You are trying to refresh ads on the same page'
+        );
+        expect((await requestAds).state).to.be.eq('spa-finished');
+        await tick();
+
+        const loads = runSpy
+          .getCalls()
+          .filter(call => call.args[0].some(slot => slot.domId === manualSlotDomId));
+        expect(loads).to.have.length(1);
+      });
+
+      describe('overlapping requestAds() cycles', () => {
+        /**
+         * Holds back the ad pipeline run of the n-th requestAds() call (counted from 1) until the
+         * returned release function is called. The run of a requestAds() call starts synchronously
+         * after its beforeRequestAds event.
+         */
+        const holdBackRequestAds = (adTag: MoliTag, nth: number): (() => void) => {
+          let requestAdsCalls = 0;
+          let isHeldBack = false;
+          adTag.addEventListener('beforeRequestAds', () => {
+            requestAdsCalls = requestAdsCalls + 1;
+          });
+          let release: () => void = () => undefined;
+          const released = new Promise<void>(resolve => (release = resolve));
+          const run = AdPipeline.prototype.run;
+          sandbox.stub(AdPipeline.prototype, 'run').callsFake(function (
+            this: AdPipeline,
+            ...args: Parameters<AdPipeline['run']>
+          ) {
+            if (requestAdsCalls === nth && !isHeldBack) {
+              isHeldBack = true;
+              return released.then(() => run.apply(this, args));
+            }
+            return run.apply(this, args);
+          });
+          return release;
+        };
+
+        const configure = async (): Promise<MoliTag> => {
+          dom.reconfigure({ url: 'http://localhost/page-1' });
+          const adTag = createMoliTag(jsDomWindow);
+          await adTag.configure({
+            ...defaultConfig,
+            slots: [mkSlot(manualSlotDomId, { loaded: 'manual' })],
+            spa: { enabled: true, validateLocation: 'href' }
+          });
+          return adTag;
+        };
+
+        it('should not finish the cycle of the next page when the first cycle finishes before it', async () => {
+          const adTag = await configure();
+          const release = holdBackRequestAds(adTag, 2);
+
+          const firstCycle = adTag.requestAds();
+          dom.reconfigure({ url: 'http://localhost/page-2' });
+          const nextCycle = adTag.requestAds();
+          expect(await adTag.refreshAdSlot(manualSlotDomId)).to.be.eq('queued');
+          await firstCycle;
+          await tick();
+
+          // the next cycle is still requesting ads, so calls are still queued for it
+          expect(adTag.getState()).to.be.eq('spa-requestAds');
+
+          release();
+          expect((await nextCycle).state).to.be.eq('spa-finished');
+        });
+
+        it('should keep the state of the newer cycle when an older later cycle finishes after it', async () => {
+          const adTag = await configure();
+          await adTag.requestAds();
+          const release = holdBackRequestAds(adTag, 1);
+
+          dom.reconfigure({ url: 'http://localhost/page-2' });
+          const olderCycle = adTag.requestAds();
+          dom.reconfigure({ url: 'http://localhost/page-3' });
+          expect((await adTag.requestAds()).state).to.be.eq('spa-finished');
+          release();
+          await olderCycle;
+          await tick();
+
+          // the user is on the page the newer cycle requested ads for
+          expect(await adTag.refreshAdSlot(manualSlotDomId)).to.be.eq('refreshed');
+          await expect(adTag.requestAds()).to.be.rejectedWith(
+            'You are trying to refresh ads on the same page'
+          );
+        });
+      });
+
+      it('should validate the location with spa.validateLocation', async () => {
+        const runSpy = sandbox.spy(AdPipeline.prototype, 'run');
+        const slots = [mkSlot(manualSlotDomId, { loaded: 'manual' })];
+        dom.reconfigure({ url: 'http://localhost/page-1' });
+        const adTag = createMoliTag(jsDomWindow);
+        await adTag.configure({
+          ...defaultConfig,
+          slots,
+          spa: { enabled: true, validateLocation: 'path' }
+        });
+
+        const requestAds = adTag.requestAds();
+        // same path, so the user did not navigate
+        dom.reconfigure({ url: 'http://localhost/page-1?filter=1' });
+        expect(await adTag.refreshAdSlot(manualSlotDomId)).to.be.eq('queued');
+        await requestAds;
+        await tick();
+
+        const loads = runSpy
+          .getCalls()
+          .filter(call => call.args[0].some(slot => slot.domId === manualSlotDomId));
+        expect(loads).to.have.length(1);
+      });
+    });
   });
 
   describe('setAudience', () => {

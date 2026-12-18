@@ -242,7 +242,9 @@ export namespace MoliRuntime {
      * - Calls queued before `requestAds()` (or after a navigation) are loaded by the first ad request of the page,
      *   which only loads `manual` slots. A queued call for any other slot is dropped, and the options of a
      *   queued call for an `eager` slot are ignored, both with a warning. Calls queued while a single page
-     *   application is requesting ads are refreshed afterwards like an immediate call.
+     *   application is requesting ads are refreshed afterwards like an immediate call. If the user already
+     *   navigated away from that page (checked with `spa.validateLocation`), they are queued for the next
+     *   `requestAds()` instead, like calls after a navigation.
      * - A queued call with a `delay` runs as its own refresh, grouped with other calls of the same `timeoutMs`.
      *
      * **Usage**
@@ -964,9 +966,10 @@ export namespace MoliRuntime {
       readonly initialized: Promise<MoliConfig>;
 
       /**
-       * the current href. The ad tag checks that `requestAds()` is only called once
-       * per href otherwise it will throw an error as `requestAds()` is only allowed
-       * once per page.
+       * the href of the page the last `requestAds()` call requested ads for. The ad tag checks that `requestAds()`
+       * is only called once per href otherwise it will throw an error as `requestAds()` is only allowed
+       * once per page. Refresh calls made after the user navigated away from it are queued for the next
+       * `requestAds()` call.
        */
       readonly href: string;
 

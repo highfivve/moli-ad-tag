@@ -423,6 +423,10 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
             requestAdsRuntimeConfig,
             labelService.isLabelConditionMet
           );
+          // reset the refreshed slots array as they are being batched until requestAds() is finished
+          const cycleRuntimeConfig = Object.freeze(
+            newEmptyRuntimeConfig(state.runtimeConfig, { keepTargeting: true })
+          );
           state = {
             state: 'spa-requestAds',
             config: config,
@@ -431,10 +435,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
             modules: state.modules,
             // store current state for all subsequent refreshAd calls in this requestAds cycle
             href: window.location.href,
-            // reset the refreshed slots array as they are being batched until requestAds() is finished
-            runtimeConfig: Object.freeze(
-              newEmptyRuntimeConfig(state.runtimeConfig, { keepTargeting: true })
-            ),
+            runtimeConfig: cycleRuntimeConfig,
             // initialize targeting values for next refreshAds call
             nextRuntimeConfig: newEmptyRuntimeConfig(state.runtimeConfig)
           };
@@ -442,11 +443,14 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
           return initialized
             .then(() => adService.requestAds(config, requestAdsRuntimeConfig))
             .then(() => {
-              // check if we are still on the same page and in the spa-requestAds state
-              // if not the user has already navigated to another page, and we discard everything here
+              // check if we are still on the same page and in the spa-requestAds state of this cycle
+              // if not the user has already navigated to another page, and we discard everything here.
+              // Calls made after the navigation are queued in the nextRuntimeConfig.
               const validateLocation = config.spa?.validateLocation ?? 'href';
               if (
                 state.state === 'spa-requestAds' &&
+                // a following requestAds() call has taken over and refreshes the calls queued in its own cycle
+                state.runtimeConfig === cycleRuntimeConfig &&
                 allowRefreshAdSlot(validateLocation, state.href, window.location)
               ) {
                 const { runtimeConfig, config } = state;
@@ -473,7 +477,7 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
                   config,
                   state: 'spa-finished',
                   // reset the runtime config for the next requestAds() call cycle
-                  nextRuntimeConfig: newEmptyRuntimeConfig(state.runtimeConfig),
+                  nextRuntimeConfig: newNextRuntimeConfig(state),
                   // keep the current runtime config and only reset the refreshSlots
                   runtimeConfig: newEmptyRuntimeConfig(state.runtimeConfig, { keepTargeting: true })
                 };
@@ -563,14 +567,21 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
 
         // we can only use the preexisting refreshSlots array and refreshInfiniteSlots if the previous requestAds call finished in time
         const { initialized, href, nextRuntimeConfig } = state;
+        // the page this cycle requests ads for. Refresh calls made after the user navigated away from it are
+        // queued for the next cycle
+        const cycleHref = window.location.href;
+        // reset the refreshed slots as they are being batched from now on
+        const cycleRuntimeConfig = newEmptyRuntimeConfig(state.nextRuntimeConfig, {
+          keepTargeting: true
+        });
 
         // update the state to spa-requestAds and reset the runtime config. All changes will be queued until the next
         // requestAds call.
         state = {
           ...currentState,
           state: 'spa-requestAds',
-          // reset the refreshed slots as they are being batched from now on
-          runtimeConfig: newEmptyRuntimeConfig(state.nextRuntimeConfig, { keepTargeting: true }),
+          href: cycleHref,
+          runtimeConfig: cycleRuntimeConfig,
           nextRuntimeConfig: newEmptyRuntimeConfig(state.runtimeConfig)
         };
 
@@ -603,6 +614,18 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
             return adService.requestAds(config, nextRuntimeConfig).then(() => config);
           })
           .then(requestedConfig => {
+            if (
+              (state.state === 'spa-requestAds' || state.state === 'spa-finished') &&
+              state.runtimeConfig !== cycleRuntimeConfig
+            ) {
+              // a following requestAds() call has taken over and refreshes the calls queued in its own cycle.
+              // The calls queued in this cycle are for a page the user already left.
+              getLogger(state.runtimeConfig, window).debug(
+                'MoliGlobal',
+                'A previous requestAds() was slower than the following requestAds() call'
+              );
+              return state;
+            }
             const runtimeConfig = state.runtimeConfig;
             const config = requestedConfig;
             // if there are refreshAdSlot calls while the requestAds() call is still resolving, there might be new
@@ -632,9 +655,10 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
               config: config,
               initialized,
               modules,
-              href: window.location.href,
+              // if the user navigated during this cycle, the next requestAds() call must not be rejected as the same page
+              href: cycleHref,
               runtimeConfig: state.runtimeConfig,
-              nextRuntimeConfig: newEmptyRuntimeConfig(state.runtimeConfig)
+              nextRuntimeConfig: newNextRuntimeConfig(state)
             };
             afterRequestAds.forEach(hook => hook('spa-finished'));
             return state;
@@ -663,6 +687,20 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         return Promise.reject();
       }
     }
+  }
+
+  /**
+   * The runtime config a refresh call made in the `spa-requestAds` state is queued into: the current
+   * cycle's, or the next cycle's if the user already navigated away from the page this cycle requests
+   * ads for. Uses the same location check as the `spa-finished` state.
+   */
+  function selectSpaQueue(
+    spaState: MoliRuntime.state.ISinglePageApp
+  ): MoliRuntime.MoliRuntimeConfig {
+    const validateLocation = spaState.config.spa?.validateLocation ?? 'href';
+    return allowRefreshAdSlot(validateLocation, spaState.href, window.location)
+      ? spaState.runtimeConfig
+      : spaState.nextRuntimeConfig;
   }
 
   /**
@@ -695,9 +733,9 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         return Promise.resolve('queued');
       }
       // if requestAds is currently called we batch the refreshAdSlot calls until
-      // we hit the 'spa-finished' state
+      // we hit the 'spa-finished' state. If the user already navigated, the call is for the next page.
       case 'spa-requestAds':
-        queueRefreshSlots(state.runtimeConfig.refreshSlots, domIds, options);
+        queueRefreshSlots(selectSpaQueue(state).refreshSlots, domIds, options);
         return Promise.resolve('queued');
       // If we arrive in the spa-finished state we refresh slots immediately and don't batch them
       // until the next requestAds() call arrives
@@ -746,9 +784,9 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         return Promise.resolve('queued');
       }
       // if requestAds is currently called we batch the refreshAdSlot calls until
-      // we hit the 'spa-finished' state
+      // we hit the 'spa-finished' state. If the user already navigated, the call is for the next page.
       case 'spa-requestAds':
-        state.runtimeConfig.refreshInfiniteSlots.push({
+        selectSpaQueue(state).refreshInfiniteSlots.push({
           artificialDomId: domId,
           idOfConfiguredSlot: idOfConfiguredSlot
         });
@@ -815,9 +853,9 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         return Promise.resolve('queued');
       }
       // if requestAds is currently called we batch the refreshAdSlot calls until
-      // we hit the 'spa-finished' state
+      // we hit the 'spa-finished' state. If the user already navigated, the call is for the next page.
       case 'spa-requestAds': {
-        state.runtimeConfig.refreshBuckets.push({ bucket, options });
+        selectSpaQueue(state).refreshBuckets.push({ bucket, options });
         return Promise.resolve('queued');
       }
       // If we arrive in the spa-finished state we refresh slots immediately and don't batch them
@@ -1113,6 +1151,29 @@ export const createMoliTag = (window: Window): MoliRuntime.MoliTag => {
         // we cannot deterministicly know the auction end and react on it.
         prebidBidsBackHandler: previous?.adPipelineConfig.prebidBidsBackHandler ?? []
       }
+    };
+  }
+
+  /**
+   * A new empty runtime config for the next requestAds() cycle, created when a single page application
+   * cycle finishes. It keeps the refresh calls already queued for the next cycle, i.e. calls made in the
+   * `spa-requestAds` state after the user navigated.
+   *
+   * @param current the state of the finishing cycle
+   */
+  function newNextRuntimeConfig(
+    current: MoliRuntime.state.IStateMachine
+  ): MoliRuntime.MoliRuntimeConfig {
+    const empty = newEmptyRuntimeConfig(current.runtimeConfig);
+    if (current.state !== 'spa-requestAds' && current.state !== 'spa-finished') {
+      return empty;
+    }
+    const queued = current.nextRuntimeConfig;
+    return {
+      ...empty,
+      refreshSlots: queued.refreshSlots,
+      refreshInfiniteSlots: queued.refreshInfiniteSlots,
+      refreshBuckets: queued.refreshBuckets
     };
   }
 
