@@ -362,8 +362,41 @@ export const gptConsentKeyValue = (): PrepareRequestAdsStep =>
     });
   });
 
-export const gptDefineSlots =
-  (): DefineSlotsStep => (context: AdPipelineContext, slots: AdSlot[]) => {
+/**
+ * The GPT slot settings of an ad slot for this ad request. Keys that the previous ad request of the
+ * same GPT slot set from its slot targeting (`gpt.targeting`), but this one doesn't, are cleared.
+ *
+ * GPT slots are reused by every ad request of a slot and their targeting persists. The configured
+ * slot targeting is the same for every ad request, so the keys cleared here are the Refresh
+ * Targeting of the previous refresh call (ADR 0017): it lasts exactly one ad request. Keys set on the
+ * GPT slot by others (prebid, a9, the format key, a bridge passback) are not touched.
+ *
+ * @param slotSettings the GPT slot settings of the ad slot for this ad request
+ * @param previousKeys the keys the previous ad request of the GPT slot set from its slot targeting
+ * @returns the slot settings to apply, or undefined if there is nothing to apply
+ */
+const slotSettingsForAdRequest = (
+  slotSettings: AdSlot['gpt'],
+  previousKeys: ReadonlyArray<string>
+): googletag.GptSlotSettingsConfig | undefined => {
+  const staleKeys = previousKeys.filter(key => !(key in (slotSettings?.targeting ?? {})));
+  // `targeting: null` already clears all slot targeting
+  if (staleKeys.length === 0 || slotSettings?.targeting === null) {
+    return slotSettings;
+  }
+  const clearedTargeting: Record<string, null> = {};
+  staleKeys.forEach(key => (clearedTargeting[key] = null));
+  return {
+    ...slotSettings,
+    targeting: { ...clearedTargeting, ...slotSettings?.targeting }
+  };
+};
+
+export const gptDefineSlots = (): DefineSlotsStep => {
+  // the keys each GPT slot got from the slot targeting of its last ad request
+  const slotTargetingKeys = new WeakMap<googletag.IAdSlot, ReadonlyArray<string>>();
+
+  return (context: AdPipelineContext, slots: AdSlot[]) => {
     const slotDefinitions = slots.map(moliSlot => {
       const sizeConfigService = new SizeConfigService(
         moliSlot.sizeConfig,
@@ -569,12 +602,15 @@ export const gptDefineSlots =
       switch (context.env__) {
         case 'production':
           if (adSlot) {
-            if (moliSlot.gpt) {
-              adSlot.setConfig(moliSlot.gpt);
+            const previousKeys = slotTargetingKeys.get(adSlot) ?? [];
+            const slotSettings = slotSettingsForAdRequest(moliSlot.gpt, previousKeys);
+            if (slotSettings) {
+              adSlot.setConfig(slotSettings);
+              slotTargetingKeys.set(adSlot, Object.keys(moliSlot.gpt?.targeting ?? {}));
               context.logger__.debug(
                 'GAM',
                 `Add slot settings: [AdSlot] ${adSlot.getSlotElementId()}`,
-                moliSlot.gpt
+                slotSettings
               );
             }
             adSlot.addService(context.window__.googletag.pubads());
@@ -614,6 +650,7 @@ export const gptDefineSlots =
 
     return Promise.all(slotDefinitions).then(slots => slots.filter(isNotNull));
   };
+};
 
 /**
  * check demand of interstitial position and remap to google ad manager web interstitial

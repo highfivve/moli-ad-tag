@@ -426,7 +426,7 @@ describe('AdService', () => {
   describe('requestAds', () => {
     const requestAds = (
       slots: AdSlot[],
-      refreshSlots: string[] = [],
+      refreshSlots: MoliRuntime.IRefreshSlot[] = [],
       refreshInfiniteSlots: MoliRuntime.IRefreshInfiniteSlot[] = [],
       refreshBuckets: MoliRuntime.IRefreshBucket[] = [],
       logger: MoliLogger = noopLogger
@@ -489,7 +489,7 @@ describe('AdService', () => {
       const slot2 = manualAdSlot();
       const slots = [slot1, slot2];
       addToDom(slots);
-      const result = await requestAds(slots, [slot1.domId], []);
+      const result = await requestAds(slots, [{ domId: slot1.domId }], []);
       expect(result).to.be.deep.equals([slot1]);
     });
 
@@ -551,6 +551,155 @@ describe('AdService', () => {
       addToDom(slots);
       const result = await requestAds(slots, [], []);
       expect(result).to.be.deep.equals([]);
+    });
+
+    describe('queued refreshAdSlot calls', () => {
+      const requestAdsWithQueue = async (
+        slots: AdSlot[],
+        refreshSlots: MoliRuntime.IRefreshSlot[]
+      ): Promise<{ runSpy: Sinon.SinonSpy; warnStub: Sinon.SinonStub; result: AdSlot[] }> => {
+        const adService = makeAdService();
+        const warnStub = sandbox.stub();
+        adService.setLogger({ ...noopLogger, warn: warnStub });
+        const runSpy = sandbox.spy(adService.getAdPipeline(), 'run');
+        const result = await adService.requestAds(
+          { ...emptyConfig, slots },
+          { ...emptyRuntimeConfig, refreshSlots }
+        );
+        return { runSpy, warnStub, result };
+      };
+
+      it('should drop a queued call for a backfill slot with a warning naming the domId', async () => {
+        const slot = backfillAdSlot();
+        addToDom([slot]);
+        const { result, warnStub } = await requestAdsWithQueue(
+          [slot],
+          [{ domId: slot.domId, options: { loaded: 'backfill' } }]
+        );
+        expect(result).to.be.deep.eq([]);
+        expect(warnStub).to.have.been.calledWithMatch(
+          'AdService',
+          Sinon.match(slot.domId).and(Sinon.match('manual'))
+        );
+      });
+
+      it('should warn naming the domIds if a queued refreshBucket call with options matches slots that are not manual', async () => {
+        const eager = { ...eagerAdSlot(), behaviour: { loaded: 'eager', bucket: 'b1' } } as AdSlot;
+        const manual = {
+          ...manualAdSlot(),
+          behaviour: { loaded: 'manual', bucket: 'b1' }
+        } as AdSlot;
+        addToDom([eager, manual]);
+        const adService = makeAdService();
+        const warnStub = sandbox.stub();
+        adService.setLogger({ ...noopLogger, warn: warnStub });
+        await adService.requestAds(
+          { ...emptyConfig, buckets: { enabled: true }, slots: [eager, manual] },
+          {
+            ...emptyRuntimeConfig,
+            refreshBuckets: [
+              { bucket: 'b1', options: { loaded: 'eager', targeting: { passback: 'true' } } }
+            ]
+          }
+        );
+        expect(warnStub).to.have.been.calledWithMatch(
+          'AdService',
+          Sinon.match(eager.domId).and(Sinon.match('b1')),
+          Sinon.match.any
+        );
+        expect(warnStub).to.not.have.been.calledWithMatch('AdService', Sinon.match(manual.domId));
+      });
+
+      it('should drop a queued call for a slot that is not configured with a warning naming the domId', async () => {
+        const { result, warnStub } = await requestAdsWithQueue([], [{ domId: 'not-configured' }]);
+        expect(result).to.be.deep.eq([]);
+        expect(warnStub).to.have.been.calledWithMatch('AdService', Sinon.match('not-configured'));
+      });
+
+      it('should drop a queued call for a manual slot whose loaded option excludes manual slots', async () => {
+        const slot = manualAdSlot();
+        addToDom([slot]);
+        const { result, warnStub } = await requestAdsWithQueue(
+          [slot],
+          [{ domId: slot.domId, options: { loaded: 'backfill' } }]
+        );
+        expect(result).to.be.deep.eq([]);
+        expect(warnStub).to.have.been.calledWithMatch('AdService', Sinon.match(slot.domId));
+      });
+
+      it('should load an eager slot once and ignore the options of a queued call with a warning', async () => {
+        const slot = eagerAdSlot();
+        addToDom([slot]);
+        const { result, warnStub, runSpy } = await requestAdsWithQueue(
+          [slot],
+          [{ domId: slot.domId, options: { sizesOverride: [[300, 250]], delay: {} } }]
+        );
+        expect(result).to.be.deep.eq([slot]);
+        expect(runSpy).to.have.been.calledOnce;
+        expect(warnStub).to.have.been.calledWithMatch(
+          'AdService',
+          Sinon.match(slot.domId).and(Sinon.match('ignored'))
+        );
+      });
+
+      it('should not warn for a queued call without options for an eager slot', async () => {
+        const slot = eagerAdSlot();
+        addToDom([slot]);
+        const { result, warnStub } = await requestAdsWithQueue([slot], [{ domId: slot.domId }]);
+        expect(result).to.be.deep.eq([slot]);
+        expect(warnStub).to.not.have.been.called;
+      });
+
+      it('should run delayed entries as their own refresh, grouped by timeoutMs', async () => {
+        const [m1, m2, m3, m4] = [manualAdSlot(), manualAdSlot(), manualAdSlot(), manualAdSlot()];
+        const eager = eagerAdSlot();
+        const slots = [m1, m2, m3, m4, eager];
+        addToDom(slots);
+        const { result, runSpy } = await requestAdsWithQueue(slots, [
+          { domId: m1.domId, options: { delay: { timeoutMs: 1000 } } },
+          { domId: m2.domId, options: { delay: { timeoutMs: 2000 } } },
+          { domId: m3.domId, options: { delay: { timeoutMs: 1000 } } },
+          { domId: m4.domId }
+        ]);
+
+        expect(result).to.be.deep.eq([m4, eager]);
+        expect(runSpy).to.have.been.calledThrice;
+        const runs = runSpy.getCalls().map(call => ({
+          domIds: (call.args[0] as AdSlot[]).map(slot => slot.domId),
+          delay: call.args[4]?.options?.delay
+        }));
+        expect(runs).to.have.deep.members([
+          { domIds: [m4.domId, eager.domId], delay: undefined },
+          { domIds: [m1.domId, m3.domId], delay: { timeoutMs: 1000 } },
+          { domIds: [m2.domId], delay: { timeoutMs: 2000 } }
+        ]);
+      });
+
+      it('should apply the sizesOverride of a queued call to that slot only', async () => {
+        const [m1, m2] = [manualAdSlot(), manualAdSlot()];
+        const slots = [
+          {
+            ...m1,
+            sizes: [
+              [300, 250],
+              [728, 90]
+            ]
+          },
+          {
+            ...m2,
+            sizes: [
+              [300, 250],
+              [728, 90]
+            ]
+          }
+        ] as AdSlot[];
+        addToDom(slots);
+        const { result } = await requestAdsWithQueue(slots, [
+          { domId: m1.domId, options: { sizesOverride: [[300, 250]] } },
+          { domId: m2.domId }
+        ]);
+        expect(result).to.be.deep.eq([{ ...slots[0], sizes: [[300, 250]] }, slots[1]]);
+      });
     });
 
     describe('slot buckets', () => {
@@ -619,7 +768,7 @@ describe('AdService', () => {
             { ...emptyConfig, slots },
             {
               ...emptyRuntimeConfig,
-              refreshSlots: [slot1.domId],
+              refreshSlots: [{ domId: slot1.domId }],
               refreshBuckets
             }
           );
@@ -924,6 +1073,24 @@ describe('AdService', () => {
       ...eagerAdSlot(),
       behaviour: { loaded: 'infinite', selector: '.ad-infinite' }
     };
+
+    it('should merge the Refresh Targeting into a copy of the slot, ignoring the format key moli manages', async () => {
+      const adService = makeAdService();
+      const runSpy = sandbox.spy(adService.getAdPipeline(), 'run');
+      const slot: AdSlot = { ...manualAdSlot(), gpt: { targeting: { position: 'top', f: '5' } } };
+      addToDom([slot]);
+      const config: MoliConfig = { ...emptyConfig, slots: [slot] };
+      await adService.refreshAdSlots([slot.domId], config, emptyRuntimeConfig, {
+        targeting: { passback: 'true', position: 'bottom', f: 'x' }
+      });
+      const [requestedSlot] = runSpy.firstCall.args[0] as AdSlot[];
+      expect(requestedSlot.gpt?.targeting).to.be.deep.eq({
+        position: 'bottom',
+        f: '5',
+        passback: 'true'
+      });
+      expect(config.slots[0].gpt?.targeting).to.be.deep.eq({ position: 'top', f: '5' });
+    });
 
     it('should do nothing if domIds is empty', async () => {
       const adService = makeAdService();

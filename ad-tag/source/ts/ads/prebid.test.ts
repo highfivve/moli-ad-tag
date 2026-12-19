@@ -569,6 +569,26 @@ describe('prebid', () => {
       expect(addAdUnitsSpy).to.have.been.calledOnceWithExactly([adUnit]);
     });
 
+    it('should not send the Refresh Targeting of a refresh call to prebid', async () => {
+      const addAdUnitsSpy = sandbox.spy(dom.window.pbjs, 'addAdUnits');
+      const step = prebidPrepareRequestAds(moliPrebidTestConfig);
+
+      const domId = getDomId();
+      const adUnit = prebidAdUnit(domId, [{ bidder: 'appnexus', params: { placementId: '123' } }]);
+      const slotDefinition = createSlotDefinitions(domId, { adUnit });
+      // the slot a refresh call with `targeting` derives from the config slot
+      const refreshedSlot: MoliRuntime.SlotDefinition = {
+        ...slotDefinition,
+        moliSlot: {
+          ...slotDefinition.moliSlot,
+          gpt: { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } }
+        }
+      };
+
+      await step(adPipelineContext(), [refreshedSlot]);
+      expect(addAdUnitsSpy).to.have.been.calledOnceWithExactly([adUnit]);
+    });
+
     it('should add no adunits if ephemeralAdUnits is true ', async () => {
       const addAdUnitsSpy = sandbox.spy(dom.window.pbjs, 'addAdUnits');
       const step = prebidPrepareRequestAds({ ...moliPrebidTestConfig, ephemeralAdUnits: true });
