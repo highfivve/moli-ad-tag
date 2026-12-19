@@ -124,6 +124,10 @@ Configuration: `validateLocation: 'href'`
 | /profile | not called     | `div-id`          | queued    | user has navigated to a new page. Ad slot is queued                                                            |
 | /profile | called         | `div-id`          | refreshed | `requestAds()` has been called. Queued slots are refreshed and all subsequeuent calls are refreshed immediatly |
 
+While `requestAds()` is still running, refresh calls are always `queued`. If the user is still on the page that
+`requestAds()` was called for, they are refreshed as soon as it finishes. If the user already navigated away (checked
+with `validateLocation`), they are queued for the next `requestAds()` call, like a call after a navigation.
+
 ### addLabel / setTargeting
 
 The `addLabel` and `setTargeting` calls are not affected directly by the `validateLocation` setting. Every `requestAds()`

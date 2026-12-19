@@ -156,6 +156,7 @@ A list of infinite ad slots that should be refreshed
 
 ### refreshSlots
 
-> `readonly` **refreshSlots**: `string`[]
+> `readonly` **refreshSlots**: [`IRefreshSlot`](https://highfivve.github.io/moli-ad-tag/docs/api/types/moliRuntime/namespaces/MoliRuntime/type-aliases/IRefreshSlot.md)[]
 
-A list of ad slots that should be refreshed
+The queued `refreshAdSlot` calls, one entry per domId. If the same domId is queued twice,
+the last call wins entirely.

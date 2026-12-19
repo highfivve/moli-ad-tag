@@ -108,6 +108,66 @@ const slot: Moli.AdSlot = {
 };
 ```
 
+## Refresh Targeting {#refresh-targeting}
+
+Refresh Targeting are key-values passed with a single refresh call. Google Ad Manager receives them
+with exactly the next ad request of the refreshed slots - nothing else. Use them when an ad request
+has to be recognisable in GAM (reporting or line item targeting), e.g. because a page widget hands an
+impression back to the publisher's ads.
+
+All three refresh APIs accept a `targeting` option:
+
+```ts
+// an Inline AI widget hands its impression back to an infinite ad slot
+window.moli.refreshInfiniteAdSlot(domId, 'gf_content_x', {
+  targeting: { passback: 'true', passbackOrigin: 'inlineAI' }
+});
+
+// a manual ad slot
+window.moli.refreshAdSlot('content_1', {
+  targeting: { passback: 'true', passbackOrigin: 'inlineAI' }
+});
+
+// all slots of a bucket
+window.moli.refreshBucket('content', { targeting: { foo: 'bar' } });
+```
+
+### Lifetime: one ad request
+
+GPT reuses an ad slot for every refresh, and targeting set on it stays. moli clears the Refresh
+Targeting keys again on the next refresh of the slot, unless that refresh call sets them again.
+Without that, an ad reload after one passback refresh would be reported as a passback forever.
+
+```ts
+window.moli.refreshAdSlot('content_1', { targeting: { passback: 'true' } }); // passback=true
+window.moli.refreshAdSlot('content_1'); // passback is cleared
+```
+
+A [bridge passback](https://highfivve.github.io/moli-ad-tag/docs/features/passback.md) of the creative rendered by that ad request calls GPT directly
+and counts as the same ad request, so the keys are still there. A refresh call that sets
+`passback: 'true'` therefore blocks a bridge passback of the same render: the bridge only passes back
+if `passback` is not set yet.
+
+### Precedence
+
+Per key: refresh call > ad slot targeting (`gpt.targeting` in the slot config) > page key-values
+(`setTargeting` / `keyValues`). The slot configuration itself is never changed: once the request is
+done, the configured slot targeting applies again.
+
+Keys that moli manages itself win: the Prebid keys (`hb_*`) and the Amazon TAM keys overwrite Refresh
+Targeting with the same name, and the format key (`f`) of a refresh call is ignored. moli doesn't
+validate the keys otherwise.
+
+### Google Ad Manager only
+
+Refresh Targeting is sent to Google Ad Manager only. Prebid and Amazon TAM don't receive it.
+
+### Queued calls
+
+Refresh calls made before `requestAds()` (or while a single page application is requesting ads, or
+after it navigated) are queued with their Refresh Targeting. If the same ad slot is queued twice,
+the last call wins entirely, the targeting of both calls is not merged.
+
 ## Page content belongs in ortb2, not in key-values
 
 Key-values are short, GAM-shaped targeting signals. Page *content* — an article headline, the

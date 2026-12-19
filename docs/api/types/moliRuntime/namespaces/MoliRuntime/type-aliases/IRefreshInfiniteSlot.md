@@ -20,3 +20,9 @@ ad pipeline context config.
 
 the domID that references the slot configuration in the original
 config.
+
+### options?
+
+> `readonly` `optional` **options**: [`RefreshInfiniteAdSlotOptions`](https://highfivve.github.io/moli-ad-tag/docs/api/types/moliRuntime/namespaces/MoliRuntime/interfaces/RefreshInfiniteAdSlotOptions.md)
+
+optional options of the call

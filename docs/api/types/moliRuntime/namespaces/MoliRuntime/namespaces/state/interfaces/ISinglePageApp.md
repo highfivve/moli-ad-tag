@@ -24,9 +24,10 @@ The configuration set either via `configure(...)` or provided
 
 > `readonly` **href**: `string`
 
-the current href. The ad tag checks that `requestAds()` is only called once
-per href otherwise it will throw an error as `requestAds()` is only allowed
-once per page.
+the href of the page the last `requestAds()` call requested ads for. The ad tag checks that `requestAds()`
+is only called once per href otherwise it will throw an error as `requestAds()` is only allowed
+once per page. Refresh calls made after the user navigated away from it are queued for the next
+`requestAds()` call.
 
 ***
 

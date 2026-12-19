@@ -305,6 +305,21 @@ This is only possible for ad slots with a `manual` loading behaviour.
 Ad slots are batched until requestAds() is being called. This reduces the amount of requests made to the
 ad server if the `refreshAdSlot` calls are before the ad tag is loaded.
 
+## Queued calls
+
+A call is queued (resolves with `'queued'`) before `requestAds()`, while a single page application is
+requesting ads, or after a single page application navigated and before the next `requestAds()`.
+Queued calls keep their options:
+
+- If the same domId is queued twice, the last call wins entirely.
+- Calls queued before `requestAds()` (or after a navigation) are loaded by the first ad request of the page,
+  which only loads `manual` slots. A queued call for any other slot is dropped, and the options of a
+  queued call for an `eager` slot are ignored, both with a warning. Calls queued while a single page
+  application is requesting ads are refreshed afterwards like an immediate call. If the user already
+  navigated away from that page (checked with `spa.validateLocation`), they are queued for the next
+  `requestAds()` instead, like calls after a navigation.
+- A queued call with a `delay` runs as its own refresh, grouped with other calls of the same `timeoutMs`.
+
 **Usage**
 
 Refreshing a single ad slot that has loading behaviour `manual`.
@@ -337,6 +352,24 @@ the slot should be refreshed.
 moli.refreshAdSlots(['content_1'], { loaded: 'eager' });
 ```
 
+## Refresh Targeting
+
+Key-values for Google Ad Manager on this ad request only, e.g. to mark an impression that a page
+widget hands back to the publisher's ads as a passback.
+
+```javascript
+moli.refreshAdSlot('content_1', { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } });
+```
+
+- Lifetime: one ad request. moli clears the keys on the next refresh of the slot, unless that
+  refresh call sets them again. A bridge passback of the same render still sees them, and a call
+  that sets `passback: 'true'` blocks a bridge passback of the same render.
+- Precedence per key: refresh call > slot config `gpt.targeting` > page `keyValues`. Keys that moli
+  manages itself win: the Prebid (`hb_*`) and Amazon TAM keys overwrite them, the format key (`f`) of a
+  call is ignored.
+- Google Ad Manager only, not sent to Prebid or Amazon TAM.
+- If the same domId is queued twice, the last call wins, the targeting is not merged.
+
 #### Parameters
 
 • **domId**: `string` \| `string`[]
@@ -367,6 +400,15 @@ ad server if the `refreshAdSlot` calls are before the ad tag is loaded.
 
 See the `refreshAdSlot` method for more information on how to refresh ad slots.
 
+## Refresh Targeting
+
+Key-values for Google Ad Manager on the next ad request of every slot in the bucket. Same rules as
+for `refreshAdSlot`.
+
+```javascript
+moli.refreshBucket('content', { targeting: { passback: 'true', passbackOrigin: 'inlineAI' } });
+```
+
 #### Parameters
 
 • **bucket**: `string`
@@ -385,7 +427,7 @@ optional options to override the default refreshing behaviour
 
 ### refreshInfiniteAdSlot()
 
-> **refreshInfiniteAdSlot**(`domId`, `idOfConfiguredSlot`): `Promise`\<`"queued"` \| `"refreshed"`\>
+> **refreshInfiniteAdSlot**(`domId`, `idOfConfiguredSlot`, `options`?): `Promise`\<`"queued"` \| `"refreshed"`\>
 
 Copy the configuration of a slot with an `infinite` loading behaviour and add it to a slot with the given domId.
 Refresh the created ad slot as soon as possible afterwards.
@@ -406,6 +448,20 @@ Requirements in the ad tag:
 - the corresponding CSS selector is used as `selector` in the configuration of the one ad slot that has an `infinite` laading behavior
 - the same CSS selector is used in the lazy-loading module
 
+## Refresh Targeting
+
+Key-values for Google Ad Manager on this ad request only. Inline AI hands an impression back to the
+publisher's ads like this:
+
+```javascript
+moli.refreshInfiniteAdSlot(domId, 'gf_content_x', {
+  targeting: { passback: 'true', passbackOrigin: 'inlineAI' }
+});
+```
+
+Same rules as for `refreshAdSlot`: the keys last one ad request, the call wins over the slot config
+`gpt.targeting` and page `keyValues`, and they are sent to Google Ad Manager only.
+
 #### Parameters
 
 • **domId**: `string`
@@ -415,6 +471,10 @@ the domId of the newly created ad slot
 • **idOfConfiguredSlot**: `string`
 
 the domId of the configured ad slot with an `infinite` loading behaviour whose config should be copied
+
+• **options?**: [`RefreshInfiniteAdSlotOptions`](https://highfivve.github.io/moli-ad-tag/docs/api/types/moliRuntime/namespaces/MoliRuntime/interfaces/RefreshInfiniteAdSlotOptions.md)
+
+optional options of the call, e.g. Refresh Targeting
 
 #### Returns
 

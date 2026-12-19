@@ -55,3 +55,20 @@ that are smaller than the last winning size to avoid any layout shifts (CLS).
 
 Note that only sizes can be used that are covered by a size configuration. Sizes that don't match any size config,
 will be filtered out and may lead to the ad slot not being refreshed.
+
+***
+
+### targeting?
+
+> `readonly` `optional` **targeting**: `Readonly`\<`Record`\<`string`, `string` \| `string`[]\>\>
+
+Refresh Targeting: key-values sent to Google Ad Manager with this refresh call only.
+
+The keys are set on the GAM ad slot for exactly the next ad request of each slot the call
+refreshes. moli clears them again on the following refresh of the slot, unless that refresh
+call sets them again. See `refreshAdSlot` for details and an example.
+
+- Precedence per key: refresh call > slot config `gpt.targeting` > page `keyValues`.
+- Google Ad Manager only. The keys are not sent to Prebid or Amazon TAM.
+- Keys that moli manages itself win: the Prebid (`hb_*`) and Amazon TAM keys overwrite keys of the
+  same name, the format key (`f`) is ignored.
